@@ -50,6 +50,41 @@ Content-Type: application/json
 
 电脑每约 100 ms 请求 `GET /tasks/next`，请求头为 `X-Car-Control: 1`。有任务时返回 `200` 和同格式的 JSON，并立即取走任务，空时返回 `204`。车端只暂存一条约 1 秒内的待取指令。新移动指令会替换尚未取走的移动指令。待取停车指令优先，期间新移动指令会收到 `409`。这条链路使用单个轮询进程。若取任务的 HTTP 响应丢失，需要重新说口令。
 
+## 训练左右转并启用
+
+左右转使用模块的自学习词，不预设为 `5`、`6`，也不使用内置“左转九十度”等词代替角度标定。未配置 ID 时，电脑不会把学习词作为左右转动作执行。
+
+1. 训练时断开电机电池，保持语音板和模块供电。以 **115200、8N1** 查看手持板串口。现有固件会打印所有变化的 `[VOICE] ID=数字`，未启用的学习词也能观察。
+2. 短按 F1 唤醒模块，说“学习命令词”，按提示重复“左转”，通常需要三遍；下一条学习“右转”，同样按提示重复，最后说“退出学习”。如果已有“去蓝杯”等学习词，先登记需要保留的词；厂家说明新一轮学习前需清除旧学习词，因此需要把要保留的词一起重新学习，并重新核对全部 ID。详见[厂家学习与删除说明](https://wiki.dfrobot.com.cn/SKU_SEN0539_Gravity_Voice_Recognition_I2C_UART)。
+3. 重新唤醒，分别说“左转”“右转”，记录实际 `[VOICE] ID=...`。两个 ID 应在 **5–21** 内且互不相同，也不能与“去蓝杯”冲突。学习顺序不作为最终 ID 的依据。
+4. 把实测值填入 `voice_remote/wifi_local.h` 的 `VOICE_LEFT_ID`、`VOICE_RIGHT_ID`，按下文重新编译并烧录**手持板**。未启用的词保持 `0`。小车已运行带语音邮箱的 v12 固件时，这一步不需要重烧小车。
+5. 电脑加入小车热点，关闭另一个取任务进程及桌面驾驶台。先在仓库根目录启动预演。下面的变量必须填实测值：
+
+   ```powershell
+   $leftId = [int](Read-Host '左转实测 ID')
+   $rightId = [int](Read-Host '右转实测 ID')
+   python tools/voice_gateway.py --poll-car --left-id $leftId --right-id $rightId
+   ```
+
+   启动日志会列出两个 ID、轮值和时长。说左转应看到 `turn left`、`wheels=(-15,+15)`，右转为 `turn right`、`wheels=(+15,-15)`，末尾是 `motion state: previewed`。此时不会发电机控制指令。
+6. 退出预演进程，先架空车轮，再启动实车短转测试：
+
+   ```powershell
+   python tools/voice_gateway.py --poll-car --left-id $leftId --right-id $rightId --voice-turn-level 15 --voice-turn-seconds 0.3 --live
+   ```
+
+   每次口令只执行一次短转，约每 100 ms 续发，结束后发送 `stop`；运动中说“停车”会提前中止。确认架空方向后再落地测试。轮值 15 不保证底盘一定起转，若起转不足再逐步调整。使用 USB 控车时在同一命令追加 `--car-serial-port 实际COM口`；语音 ID 仍通过小车热点邮箱传入。
+
+| 后端参数 | 含义 |
+| --- | --- |
+| `--left-id`、`--right-id` | 与手持端相同的实测学习 ID；省略即不启用该方向 |
+| `--voice-turn-level` | 左右转独立轮值，1–30，默认 15；不改变前后行驶或导航档位 |
+| `--voice-turn-seconds` | 单次短转时长，默认 0.3 秒；实际角度需另行测量 |
+
+原有 `--blue-cup-id` 和路线参数可以保留，三个自学习 ID 须互不相同。手动转向后，实车导航位置会标为未确认，需摆回起点并重置后再执行场景导航。
+
+离线回归测试不连接小车：`python -m unittest discover -s verification -p "voice*.py" -v`。
+
 ## 在 Ubuntu 中编译
 
 使用编译车端 v12 时用的完整 BearPi-HM Nano SDK。下面假设已进入 `BearPi-Car` 仓库根目录。把 `sdk` 改成 Ubuntu 中实际含有 `build.py` 的 SDK 根目录。命令使用 SDK 默认的 `lite_component("app")`，在子 shell 内临时选择语音示例，退出时恢复原有的 `sample/BUILD.gn`。

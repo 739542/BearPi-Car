@@ -34,6 +34,8 @@ python tools/voice_gateway.py --poll-car --scene dashboard/demo/scene.json --blu
 
 网页上的「停车」在预演时取消任务，在 `--live` 模式下向小车发停车指令。实车导航沿用现有速度标定参数。换场景时，用 `tools/plan_car_route.py --scene-name` 生成与语义 ASCII PLY 同目录的 JSON，再通过 `--scene` 指定。
 
+语音“左转”“右转”需先在模块上学习并读取实际 ID，再向同一启动命令添加 `--left-id`、`--right-id`。单次默认以轮值 15 原地转向 0.3 秒后停车，可分别通过 `--voice-turn-level`、`--voice-turn-seconds` 调整档位和时长；不代表固定角度。训练、手持端配置和实车测试步骤见[训练左右转并启用](voice_remote/README.md#训练左右转并启用)。
+
 ### 从照片重建场景
 
 用装有 PyCOLMAP 3.11.1 的 Python 启动导航台。在本机页面点「选择照片文件夹」，选入 2–40 张有重叠视角的 JPG 或 PNG，再点「重建场景」。默认优先使用带 CUDA 的 PyCOLMAP 或 PATH 中的 CUDA 版 COLMAP 做 SIFT 特征提取和匹配，随后由 PyCOLMAP 恢复相机位姿和稀疏点。可以用 `--reconstruction-device cuda` 要求 GPU，或用 `--reconstruction-device cpu` 指定 CPU。

@@ -31,9 +31,27 @@ BLUE_CUP_TARGET = "blue_cup"
 SERIAL_VOICE_ID = re.compile(rb"\[VOICE\] ID=([0-9]{1,3})\r?\Z")
 
 
+def validate_command_ids(cup_id, left_id, right_id):
+    used = {FORWARD_ID, BACKWARD_ID, STOP_ID}
+    for option, command_id in (("--blue-cup-id", cup_id), ("--left-id", left_id), ("--right-id", right_id)):
+        if command_id is None:
+            continue
+        low, high = (1, 255) if option == "--blue-cup-id" else (5, 21)
+        if type(command_id) is not int or not low <= command_id <= high:
+            raise ValueError(f"{option} must be a measured command ID in {low}..{high}")
+        if command_id in used:
+            raise ValueError(f"{option} conflicts with another voice ID; all enabled IDs must be distinct from 22, 23 and 24")
+        used.add(command_id)
+
+
 class VoiceGateway:
     def __init__(self, cup_id, turn, distance, level, actions, post=None, manual_seconds=0.5,
-                 targets=None, navigation=None):
+                 targets=None, navigation=None, left_id=None, right_id=None, turn_level=15, turn_seconds=0.3):
+        validate_command_ids(cup_id, left_id, right_id)
+        if type(turn_level) is not int or not 1 <= turn_level <= 30:
+            raise ValueError("Voice turn level must be an integer in 1..30")
+        if type(turn_seconds) not in (int, float) or not math.isfinite(turn_seconds) or turn_seconds <= 0:
+            raise ValueError("Voice turn duration must be a positive finite number")
         self.cup_id = cup_id
         self.turn = turn
         self.distance = distance
@@ -45,6 +63,10 @@ class VoiceGateway:
             FORWARD_ID: ("forward", level, level, manual_seconds),
             BACKWARD_ID: ("backward", -level, -level, manual_seconds),
         }
+        if left_id is not None:
+            self.manual_actions[left_id] = ("turn left", -turn_level, turn_level, turn_seconds)
+        if right_id is not None:
+            self.manual_actions[right_id] = ("turn right", turn_level, -turn_level, turn_seconds)
         self.post = post
         self.lock = Lock()
         self.worker = None
@@ -71,6 +93,8 @@ class VoiceGateway:
                         blue_cup_id=self.cup_id, last_command_id=self.last_command_id,
                         turn_deg=self.turn, distance_cm=self.distance, steps=steps, error=self.error,
                         car_connection=self.car_connection, last_target=self.last_target,
+                        manual_commands=[dict(command_id=command_id, action=name, left=left, right=right, seconds=seconds)
+                                         for command_id, (name, left, right, seconds) in self.manual_actions.items()],
                         navigation=self.navigation.status() if self.navigation else None)
 
     def submit(self, command_id):
@@ -411,6 +435,12 @@ def main():
     parser.add_argument("--brush", type=Path, help="Brush CLI executable for optional GS training")
     parser.add_argument("--gs-steps", type=int, default=2500, help="Brush iterations (default: 2500)")
     parser.add_argument("--blue-cup-id", type=int, help="Trained command ID for the configured navigation route")
+    parser.add_argument("--left-id", type=int, help="Measured learned ID (5..21) for a short left turn; omitted disables it")
+    parser.add_argument("--right-id", type=int, help="Measured learned ID (5..21) for a short right turn; omitted disables it")
+    parser.add_argument("--voice-turn-level", type=int, default=15, choices=range(1, 31), metavar="1..30",
+                        help="Wheel level for left/right voice pulses, independent of route speed (default: 15)")
+    parser.add_argument("--voice-turn-seconds", type=positive_number, default=0.3,
+                        help="Duration of each left/right voice pulse; not a calibrated angle (default: 0.3)")
     parser.add_argument("--listen", default="127.0.0.1", help="LAN address or 0.0.0.0 for a physical voice board")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--serial-port", help="USB serial port of the voice board, e.g. COM15 (115200 8N1)")
@@ -426,6 +456,10 @@ def main():
     parser.add_argument("--right-turn-deg-per-sec", type=positive_number, help="Calibrated right-turn speed for additional targets")
     parser.add_argument("--live", action="store_true", help="Send wheel commands to the physical car")
     args = parser.parse_args()
+    try:
+        validate_command_ids(args.blue_cup_id, args.left_id, args.right_id)
+    except ValueError as exc:
+        parser.error(str(exc))
     if not 1 <= args.gs_steps <= 30000:
         parser.error("--gs-steps must be between 1 and 30000")
     brush = args.brush
@@ -446,10 +480,6 @@ def main():
         if args.scene is None:
             parser.error("--blue-cup-id requires --plan or explicit --scene")
         plan = args.scene
-    if args.blue_cup_id is not None and (
-        not 1 <= args.blue_cup_id <= 255 or args.blue_cup_id in (FORWARD_ID, BACKWARD_ID, STOP_ID)
-    ):
-        parser.error("Provide a valid blue-cup command ID distinct from 22, 23 and 24")
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     if args.poll_car and args.serial_port:
@@ -534,7 +564,9 @@ def main():
             right = args.right_turn_deg_per_sec or (args.turn_deg_per_sec if turn < 0 else None)
             navigation = SceneNavigation(scene, args.wheel_level, args.forward_cm_per_sec, left, right)
         gateway = VoiceGateway(args.blue_cup_id, turn, distance, args.wheel_level, actions,
-                               post, args.manual_seconds, target_plans, navigation)
+                               post, args.manual_seconds, target_plans, navigation,
+                               left_id=args.left_id, right_id=args.right_id,
+                               turn_level=args.voice_turn_level, turn_seconds=args.voice_turn_seconds)
         if args.car_serial_port:
             gateway.report_car_connection("usb")
         elif args.poll_car:
@@ -571,6 +603,10 @@ def main():
         mode = "live" if args.live else "preview"
         cup_info = f", blue-cup ID {args.blue_cup_id}" if args.blue_cup_id is not None else ""
         print(f"BearPi gateway listening on http://{args.listen}:{args.port} ({mode}{cup_info})", flush=True)
+        for label, command_id in (("left", args.left_id), ("right", args.right_id)):
+            mapping = gateway.manual_actions.get(command_id)
+            info = f"ID={command_id}, wheels=({mapping[1]:+d},{mapping[2]:+d}), {mapping[3]:.3f}s" if mapping else "disabled (ID not configured)"
+            print(f"[voice turn] {label}: {info}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
