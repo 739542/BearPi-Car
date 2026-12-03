@@ -18,6 +18,7 @@ from reconstruction_jobs import ReconstructionJobs, UploadError
 from run_car_route import car_poster, execute, load_route, positive_number, route_actions, timed_actions
 from scene_navigation import SceneNavigation
 from usb_car_control import usb_car_poster
+from voice_map import VoiceMap, VoiceMapError
 
 
 FORWARD_ID = 22
@@ -27,6 +28,8 @@ SERIAL_BAUD_RATE = 115200
 SERIAL_READ_SIZE = 256
 CAR_TASK_URL = "http://192.168.4.1/tasks/next"
 BLUE_CUP_TARGET = "blue_cup"
+HOME_TARGET = "__home"
+DEFAULT_MAP = Path(__file__).with_name("voice_map.json")
 # The boot logger can prefix a voice line. Require the ID to be the last field.
 SERIAL_VOICE_ID = re.compile(rb"\[VOICE\] ID=([0-9]{1,3})\r?\Z")
 
@@ -46,7 +49,9 @@ def validate_command_ids(cup_id, left_id, right_id):
 
 class VoiceGateway:
     def __init__(self, cup_id, turn, distance, level, actions, post=None, manual_seconds=0.5,
-                 targets=None, navigation=None, left_id=None, right_id=None, turn_level=15, turn_seconds=0.3):
+                 targets=None, navigation=None, left_id=None, right_id=None,
+                 turn_level=15, turn_seconds=0.3, voice_map=None,
+                 turn_rate=None, left_rate=None, right_rate=None):
         validate_command_ids(cup_id, left_id, right_id)
         if type(turn_level) is not int or not 1 <= turn_level <= 30:
             raise ValueError("Voice turn level must be an integer in 1..30")
@@ -67,6 +72,17 @@ class VoiceGateway:
             self.manual_actions[left_id] = ("turn left", -turn_level, turn_level, turn_seconds)
         if right_id is not None:
             self.manual_actions[right_id] = ("turn right", turn_level, -turn_level, turn_seconds)
+        self.turn_actions = {command_id: self.manual_actions[command_id]
+                             for command_id in (left_id, right_id) if command_id is not None}
+        self.level = level
+        self.map = voice_map if voice_map is not None else VoiceMap(
+            DEFAULT_MAP if DEFAULT_MAP.exists() else None)
+        self.left_rate = left_rate or turn_rate
+        self.right_rate = right_rate or turn_rate
+        self.fast = False
+        self.last_intent = None
+        self.steps = list(self.preview)
+        self.step_unit = "cm"
         self.post = post
         self.lock = Lock()
         self.worker = None
@@ -85,9 +101,14 @@ class VoiceGateway:
     def status(self):
         with self.lock:
             steps = []
-            for i, (name, left, right, amount) in enumerate(self.preview):
-                unit = "cm" if name == "forward" else "deg"
-                seconds = self.actions[i][3] if self.actions is not None else None
+            for i, (name, left, right, amount) in enumerate(self.steps):
+                if self.step_unit == "s":
+                    unit, seconds = "s", amount
+                else:
+                    unit = "cm" if name == "forward" else "deg"
+                    seconds = None
+                    if self.actions is not None and i < len(self.actions):
+                        seconds = self.actions[i][3]
                 steps.append(dict(action=name, left=left, right=right, amount=amount, unit=unit, seconds=seconds))
             return dict(mode="live" if self.post else "preview", state=self.state,
                         blue_cup_id=self.cup_id, last_command_id=self.last_command_id,
@@ -95,6 +116,8 @@ class VoiceGateway:
                         car_connection=self.car_connection, last_target=self.last_target,
                         manual_commands=[dict(command_id=command_id, action=name, left=left, right=right, seconds=seconds)
                                          for command_id, (name, left, right, seconds) in self.manual_actions.items()],
+                        level=self.level, fast=self.fast, last_intent=self.last_intent,
+                        voice_map=self.map.version,
                         navigation=self.navigation.status() if self.navigation else None)
 
     def submit(self, command_id):
@@ -117,59 +140,141 @@ class VoiceGateway:
         with self.lock:
             if self.closing:
                 return 503, {"error": "gateway is shutting down"}
-            if target_id is None and (type(command_id) is not int
-                                   or command_id not in self.manual_actions and command_id not in (self.cup_id, STOP_ID)):
-                return 422, {"error": "command_id is not mapped"}
-            if target_id is None and command_id == self.cup_id:
-                target_id = BLUE_CUP_TARGET
-            segment = None
-            if self.navigation and target_id in self.navigation.targets:
-                if self.navigation.source == "unknown":
-                    return 409, {"error": "小车当前位置未确认。请摆回拍摄时的起点，再重置起点。"}
-                if command_id is None and revision != str(self.navigation.revision):
-                    return 409, {"error": "起点已更新，请核对新路线后再出发。"}
-                if self.post and command_id is not None and self.navigation.source != "start":
-                    return 409, {"error": "请在网页核对上一段停车位姿后继续实车导航。"}
-                segment = self.navigation.plan(target_id)
-                if segment is None:
-                    return 409, {"error": "小车已在这个目标的计划停车点。"}
-                preview, actions = segment["preview"], segment["timed"]
-            elif target_id == BLUE_CUP_TARGET:
-                preview, actions = self.preview, self.actions
-            elif target_id in self.targets:
-                preview, actions = self.targets[target_id]
-            elif target_id is not None:
-                return 404, {"error": "当前场景没有这个导航目标。"}
-            else:
-                manual = self.manual_actions.get(command_id)
-                preview = actions = (manual,) if manual else ()
-            if target_id is not None and (not preview or self.post and not actions):
-                return 409, {"error": "目标路线尚未就绪，请核对所需的速度标定。"}
 
-            stopping = command_id == STOP_ID
+            intent = None
+            if command_id is not None:
+                if type(command_id) is not int:
+                    return 422, {"error": "command_id must be an integer"}
+                if command_id in self.turn_actions:
+                    intent = {"do": "turn"}
+                else:
+                    intent = self.map.resolve(command_id)
+                # Stop is always accepted, even if a map omits it.
+                if intent is None and command_id == STOP_ID:
+                    intent = {"do": "stop"}
+                if intent is None and command_id == self.cup_id:
+                    intent = {"do": "target", "target": BLUE_CUP_TARGET}
+                if intent is None:
+                    return 422, {"error": "command_id is not mapped", "id": command_id,
+                                 "mapped": sorted(self.map.commands)}
+                self.last_intent = intent["do"]
+
+            if intent and intent["do"] == "fast":
+                self.fast = True
+                return 200, {"ok": True, "fast": True}
+            if intent and intent["do"] == "level":
+                self.level = max(5, min(30, self.level + intent["delta"]))
+                return 200, {"ok": True, "level": self.level}
+
+            if intent and intent["do"] == "target":
+                target_id = intent["target"]
+            elif intent and intent["do"] == "home":
+                target_id = HOME_TARGET
+
+            stopping = intent is not None and intent["do"] == "stop"
+
+            if self.worker is not None and not stopping:
+                return 409, {"error": "a movement or stop is already running"}
+
+            if intent and intent.get("local") and not stopping:
+                self.last_command_id = command_id
+                self.last_target = None
+                self.state = "delegated"
+                self.error = None
+                print(f"voice command {command_id}: delegated to handset", flush=True)
+                return 202, {"accepted": True, "state": "delegated", "delegated": True}
+
+            segment = None
+            home = False
+            preview = actions = ()
+            if target_id == HOME_TARGET:
+                if self.navigation is None:
+                    return 409, {"error": "回起点需要带 GS 场景的导航配置。"}
+                segment = self.navigation.plan_home()
+                if segment is None:
+                    return 409, {"error": "已在起点，或当前位置未知。"}
+                preview, actions = segment["preview"], segment["timed"]
+                home = True
+            elif target_id is not None:
+                if self.navigation and target_id in self.navigation.targets:
+                    if self.navigation.source == "unknown":
+                        return 409, {"error": "小车当前位置未确认。请摆回拍摄时的起点，再重置起点。"}
+                    if command_id is None and revision != str(self.navigation.revision):
+                        return 409, {"error": "起点已更新，请核对新路线后再出发。"}
+                    if self.post and command_id is not None and self.navigation.source != "start":
+                        return 409, {"error": "请在网页核对上一段停车位姿后继续实车导航。"}
+                    segment = self.navigation.plan(target_id)
+                    if segment is None:
+                        return 409, {"error": "小车已在这个目标的计划停车点。"}
+                    preview, actions = segment["preview"], segment["timed"]
+                elif target_id == BLUE_CUP_TARGET:
+                    preview, actions = self.preview, self.actions
+                elif target_id in self.targets:
+                    preview, actions = self.targets[target_id]
+                else:
+                    return 404, {"error": "当前场景没有这个导航目标。"}
+                if not preview or self.post and not actions:
+                    return 409, {"error": "目标路线尚未就绪，请核对所需的速度标定。"}
+            elif intent is not None and not stopping:
+                if command_id in self.turn_actions:
+                    built = [self.turn_actions[command_id]]
+                else:
+                    built = self._timed_actions(intent)
+                if built is None:
+                    return 409, {"error": "缺少转向标定：请提供 --turn-deg-per-sec 或 --left/right-turn-deg-per-sec。"}
+                preview = actions = built
+
+            manual = intent is not None and intent["do"] in ("forward", "backward", "turn", "macro")
+            self.step_unit = "s" if manual else "cm"
+            self.steps = list(preview) if preview else []
+
             if self.worker is not None:
-                if not stopping:
-                    return 409, {"error": "a movement or stop is already running"}
                 self.last_command_id = command_id
                 self.last_target = None
                 self.state = "stopping"
                 self.cancel.set()
             else:
                 self.last_command_id = command_id
-                self.last_target = target_id
+                self.last_target = None if stopping else target_id
                 self.state = "stopping" if stopping else "running"
                 self.error = None
                 self.cancel = Event()
-                self.worker = Thread(target=self.run, args=(command_id, self.cancel, preview, actions, target_id, segment))
+                self.worker = Thread(
+                    target=self.run,
+                    args=(command_id, self.cancel, preview, actions, target_id, segment, home))
                 self.worker.start()
 
             event = f"navigation target {target_id}" if command_id is None else f"voice command {command_id}"
             print(f"{event}: {self.state}", flush=True)
             return 202, {"accepted": True, "state": self.state}
 
-    def run(self, command_id, cancel, preview, actions, target_id=None, segment=None):
+    def _timed_actions(self, intent):
+        action = intent["do"]
+        level = int(intent.get("level", self.level))
+        if action in ("forward", "backward"):
+            sign = 1 if action == "forward" else -1
+            seconds = float(intent.get("ms", self.map.defaults["ms"])) / 1000.0
+            return [(action, sign * level, sign * level, seconds)]
+        if action == "turn":
+            degrees = float(intent["deg"])
+            rate = self.left_rate if degrees > 0 else self.right_rate
+            if not rate:
+                return None
+            return timed_actions(degrees, 0.0, level, 1.0, rate)
+        if action == "macro":
+            steps = []
+            for step in intent["steps"]:
+                if step["do"] == "stop":
+                    continue
+                timed = self._timed_actions(step)
+                if timed is None:
+                    return None
+                steps.extend(timed)
+            return steps or None
+        return None
+
+    def run(self, command_id, cancel, preview, actions, target_id=None, segment=None, home=False):
         stop_only = command_id == STOP_ID
-        manual_action = self.manual_actions.get(command_id)
         error = None
         try:
             if self.post is not None:
@@ -179,10 +284,7 @@ class VoiceGateway:
                     execute(actions, self.post, cancel)
             elif not stop_only and not cancel.is_set():
                 for name, left, right, amount in preview:
-                    if manual_action is not None:
-                        unit = "s"
-                    else:
-                        unit = "cm" if name == "forward" else "deg"
+                    unit = "s" if self.step_unit == "s" else ("cm" if name == "forward" else "deg")
                     print(f"[preview] {name}: wheels=({left:+d},{right:+d}), {amount:.2f} {unit}", flush=True)
         except Exception as exc:
             error = str(exc)
@@ -195,8 +297,13 @@ class VoiceGateway:
                 self.state = "stopped"
             else:
                 self.state = "completed" if self.post is not None else "previewed"
-            if self.navigation and not stop_only:
-                if segment is not None and self.state in ("completed", "previewed"):
+            if self.navigation:
+                if stop_only or cancel.is_set() or error is not None or segment is None:
+                    # The car may have stopped anywhere: never keep planning from a stale pose.
+                    self.navigation.edit_pose("unknown")
+                elif home:
+                    self.navigation.finish_home()
+                elif self.state in ("completed", "previewed"):
                     self.navigation.finish(target_id, segment)
                 elif self.post:
                     self.navigation.edit_pose("unknown")
@@ -441,6 +548,10 @@ def main():
                         help="Wheel level for left/right voice pulses, independent of route speed (default: 15)")
     parser.add_argument("--voice-turn-seconds", type=positive_number, default=0.3,
                         help="Duration of each left/right voice pulse; not a calibrated angle (default: 0.3)")
+    parser.add_argument("--voice-map", type=Path,
+                        help="Voice command map JSON (default: tools/voice_map.json)")
+    parser.add_argument("--voice-target", action="append", metavar="ID=TARGET",
+                        help="Bind a command ID to a scene target, e.g. 8=figurine (repeatable)")
     parser.add_argument("--listen", default="127.0.0.1", help="LAN address or 0.0.0.0 for a physical voice board")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--serial-port", help="USB serial port of the voice board, e.g. COM15 (115200 8N1)")
@@ -471,8 +582,6 @@ def main():
         if not brush.is_file():
             parser.error("--brush must point to an existing executable")
 
-    if args.plan is not None and args.blue_cup_id is None:
-        parser.error("--plan requires --blue-cup-id")
     plan = args.plan
     if args.navigation_gs is not None and plan is None:
         plan = args.scene or DEMO_SCENE
@@ -480,6 +589,26 @@ def main():
         if args.scene is None:
             parser.error("--blue-cup-id requires --plan or explicit --scene")
         plan = args.scene
+    if args.blue_cup_id is not None and (
+        not 1 <= args.blue_cup_id <= 255 or args.blue_cup_id in (FORWARD_ID, BACKWARD_ID, STOP_ID)
+    ):
+        parser.error("Provide a valid blue-cup command ID distinct from 22, 23 and 24")
+
+    try:
+        voice_map = VoiceMap(args.voice_map or (DEFAULT_MAP if DEFAULT_MAP.exists() else None))
+    except VoiceMapError as exc:
+        parser.error(str(exc))
+    for spec in args.voice_target or []:
+        key, _, target = spec.partition("=")
+        try:
+            command_id = int(key)
+        except ValueError:
+            parser.error(f"--voice-target needs ID=TARGET, got {spec!r}")
+        if not 1 <= command_id <= 255 or not target.strip():
+            parser.error(f"--voice-target needs a command ID 1..255 and a target, got {spec!r}")
+        voice_map.commands[command_id] = {"do": "target", "target": target.strip()}
+    if args.blue_cup_id is not None:
+        voice_map.commands[args.blue_cup_id] = {"do": "target", "target": BLUE_CUP_TARGET}
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     if args.poll_car and args.serial_port:
@@ -523,7 +652,12 @@ def main():
     except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
         parser.error(f"Could not load dashboard scene: {exc}")
     same_route = plan is not None and plan.resolve() == scene_path.resolve()
-    scene["voice_navigation_configured"] = args.blue_cup_id is not None and same_route
+    cup_id = args.blue_cup_id
+    if cup_id is None:
+        cup_id = next((cid for cid, spec in sorted(voice_map.commands.items())
+                       if spec["do"] == "target" and spec["target"] == BLUE_CUP_TARGET), None)
+    voice_targets = any(spec["do"] == "target" for spec in voice_map.commands.values())
+    scene["voice_navigation_configured"] = voice_targets and same_route
     scene["web_navigation_configured"] = gaussians is not None and same_route
     scene["targets"] = scene_targets(scene)
     target_plans = {}
@@ -563,10 +697,14 @@ def main():
             left = args.left_turn_deg_per_sec or (args.turn_deg_per_sec if turn >= 0 else None)
             right = args.right_turn_deg_per_sec or (args.turn_deg_per_sec if turn < 0 else None)
             navigation = SceneNavigation(scene, args.wheel_level, args.forward_cm_per_sec, left, right)
-        gateway = VoiceGateway(args.blue_cup_id, turn, distance, args.wheel_level, actions,
+        gateway = VoiceGateway(cup_id, turn, distance, args.wheel_level, actions,
                                post, args.manual_seconds, target_plans, navigation,
                                left_id=args.left_id, right_id=args.right_id,
-                               turn_level=args.voice_turn_level, turn_seconds=args.voice_turn_seconds)
+                             turn_level=args.voice_turn_level, turn_seconds=args.voice_turn_seconds,
+                             voice_map=voice_map,
+                               turn_rate=args.turn_deg_per_sec,
+                               left_rate=args.left_turn_deg_per_sec,
+                               right_rate=args.right_turn_deg_per_sec)
         if args.car_serial_port:
             gateway.report_car_connection("usb")
         elif args.poll_car:

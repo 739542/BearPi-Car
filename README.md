@@ -36,6 +36,22 @@ python tools/voice_gateway.py --poll-car --scene dashboard/demo/scene.json --blu
 
 语音“左转”“右转”需先在模块上学习并读取实际 ID，再向同一启动命令添加 `--left-id`、`--right-id`。单次默认以轮值 15 原地转向 0.3 秒后停车，可分别通过 `--voice-turn-level`、`--voice-turn-seconds` 调整档位和时长；不代表固定角度。训练、手持端配置和实车测试步骤见[训练左右转并启用](voice_remote/README.md#训练左右转并启用)。
 
+### 语音观察页（调试用）
+
+想看清“说了什么、有没有上报、车有没有动”，在仓库根目录运行：
+
+```powershell
+python tools/voice_monitor.py --left-id 5 --right-id 6
+```
+
+打开 <http://127.0.0.1:8770/>。页面按时间线显示每条口令的 ID、动作、间隔、上报结果和原始串口日志；手持板 USB 插上后选择 CH340 端口点“连接”，没插板时可用页面上的模拟按钮验证界面。工具只读串口，不会向板子发送任何数据。也可以双击 `tools/start_voice_monitor.cmd` 启动并自动打开页面。
+
+### 语音映射与本地执行
+
+- [tools/voice_map.json](tools/voice_map.json) 是“命令 ID → 动作”的映射表：22 前进、23 后退、24 停车、5/6 原地转、7 去蓝杯、8 去摆件、9 回起点、10 组合动作、11 急速、12 调快。改表后重启网关即可生效，不必重烧手持板；用 `--voice-map` 指定别的表，用 `--voice-target 8=figurine` 临时绑定场景目标。
+- 新的手持端固件（`VOICE_LOCAL_CONTROL=1`）自己执行前进/后退/左右转，只把扩展口令交给电脑；因此不接电脑也能做五个基本动作，停车口令仍会同时上报，便于电脑取消路线。
+- 车端 v13 语音邮箱：最多排 4 条、事件号去重、`GET /voice/status` 可查队列与轮询状态、409 响应带 `code` 说明原因（busy / stop_pending / seq）。
+
 ### 从照片重建场景
 
 用装有 PyCOLMAP 3.11.1 的 Python 启动导航台。在本机页面点「选择照片文件夹」，选入 2–40 张有重叠视角的 JPG 或 PNG，再点「重建场景」。默认优先使用带 CUDA 的 PyCOLMAP 或 PATH 中的 CUDA 版 COLMAP 做 SIFT 特征提取和匹配，随后由 PyCOLMAP 恢复相机位姿和稀疏点。可以用 `--reconstruction-device cuda` 要求 GPU，或用 `--reconstruction-device cpu` 指定 CPU。

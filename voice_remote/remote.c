@@ -128,7 +128,8 @@ static void ReportCommands(struct netif *interface)
     VoiceCommandsSetOnline(true);
     uint32_t linkChecked = osKernelGetTickCount();
     for (;;) {
-        unsigned int id = VoiceCommandTake();
+        unsigned int event = 0;
+        unsigned int id = VoiceCommandTake(&event);
         if (id != 0 || osKernelGetTickCount() - linkChecked >= VoiceTicks(250)) {
             if (!WifiLinked() || netifapi_dhcp_is_bound(interface) != ERR_OK) {
                 if (id != 0) {
@@ -140,7 +141,7 @@ static void ReportCommands(struct netif *interface)
         }
         if (id != 0) {
             const char *error;
-            int status = VoicePostCommand(id, &error);
+            int status = VoicePostCommand(id, event, &error);
             if (status >= 200 && status < 300) {
                 printf("[REMOTE] ID=%u reported HTTP=%d\r\n", id, status);
             } else if (status < 0) {

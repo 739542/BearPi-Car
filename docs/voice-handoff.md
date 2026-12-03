@@ -1,5 +1,18 @@
 # 语音遥控交接
 
+## v13 协议与本地执行（已实现）
+
+- 车端 `/voice/command` 接受 `{"command_id":N,"event_id":M}`，返回 `200 {"queued":n,"polling":bool}`；重复事件返回 `{"queued":0,"duplicate":1}`。
+- 新增 `GET /voice/status`，返回 `queue`、`polling`、`owner`、`last_id`。
+- 邮箱最多排 4 条、每条约 2 秒有效；停车清空队列；待取停车时 `arm` 和新移动指令都被拒绝。
+- `/control` 的 409 响应增加 `code`：`busy`、`stop_pending`、`seq`、`rejected`。
+- 手持端 `VOICE_LOCAL_CONTROL=1` 时自己执行前进/后退/左右转，不再上报；`24` 仍上报，让电脑取消路线。
+- 上电会取消静音、设音量与 15 秒唤醒时长，并播一次提示音；每识别一条口令播放模块内置应答音（`VOICE_REPLY_AUDIO` 可关）。
+- 可选 `VOICE_TOKEN`：车端在 `firmware/wifi_local.h`、手持端在 `voice_remote/wifi_local.h` 配相同值后校验 `X-Voice-Token`。
+- 电脑端用 `tools/voice_map.json` 决定扩展口令；`--voice-map` 切换映射表，`--voice-target ID=target` 临时绑定场景目标，`--turn-deg-per-sec` 供原地转使用。
+
+以下为最初交接内容，保留作为接线与验收依据。
+
 ## 接手时小车处于什么状态
 
 车端基线为 car-stage1-v12。已验证板上启动、上电停车和热点就绪。手机能直接访问驾驶台，语音模块尚未加入固件。建议先做手持式语音遥控器：第二块 BearPi 负责听口令并加入 BearPi-Car 热点，车上继续运行 v12。这样可以在电机断电时完成大部分开发，也能减少电机噪声对麦克风的影响。若选择把模块装到车上，须另外实现本地语音与网页、串口之间的控制权协调。

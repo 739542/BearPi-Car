@@ -9,3 +9,5 @@ voice_remote/out/
 *.bin
 node_modules/
 /local_reconstructions/
+.pydeps/
+.tmp/
