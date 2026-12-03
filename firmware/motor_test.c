@@ -48,12 +48,29 @@ static int Reverses(char before, char after)
                                RightForward(before) != RightForward(after));
 }
 
+/* The current chassis drives backwards when DIR is low, the opposite of the
+ * original wiring note. Flip both wheels here so every client (phone, gateway,
+ * voice, USB AT) keeps "positive means forward". Set to 0 if the motors are
+ * rewired or replaced. */
+#ifndef CAR_INVERT_MOTORS
+#define CAR_INVERT_MOTORS 1
+#endif
+
+static WifiIotGpioValue DriveLevel(int forward)
+{
+#if CAR_INVERT_MOTORS
+    return forward ? WIFI_IOT_GPIO_VALUE1 : WIFI_IOT_GPIO_VALUE0;
+#else
+    return forward ? WIFI_IOT_GPIO_VALUE0 : WIFI_IOT_GPIO_VALUE1;
+#endif
+}
+
 static unsigned int StartWheels(char cmd, int l, int r)
 {
     unsigned int error = 0;
-    /* M1 left, M2 right. Low is forward, verified with this wiring. */
-    WifiIotGpioValue left = LeftForward(cmd) ? WIFI_IOT_GPIO_VALUE0 : WIFI_IOT_GPIO_VALUE1;
-    WifiIotGpioValue right = RightForward(cmd) ? WIFI_IOT_GPIO_VALUE0 : WIFI_IOT_GPIO_VALUE1;
+    /* M1 left, M2 right. */
+    WifiIotGpioValue left = DriveLevel(LeftForward(cmd));
+    WifiIotGpioValue right = DriveLevel(RightForward(cmd));
     error |= GpioSetOutputVal(WIFI_IOT_GPIO_IDX_10, left);
     error |= GpioSetOutputVal(WIFI_IOT_GPIO_IDX_12, right);
     if (error != 0) return error;
