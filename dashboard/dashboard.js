@@ -714,11 +714,18 @@ function renderStatus(status) {
   const destination = scene?.targets?.find(item => item.id === status.last_target)?.name;
   command.textContent = id == null ? (destination ? "网页 · 去" + destination : "—")
     : title ? title + " · " + id : "ID " + id;
-  get("voice-config").textContent = scene?.cloud_url
+  const voiceBits = [];
+  if (status.voice_map) voiceBits.push("映射 v" + status.voice_map);
+  if (status.last_intent) voiceBits.push("最近 " + status.last_intent);
+  if (status.level) voiceBits.push("轮速 " + status.level);
+  if (status.fast) voiceBits.push("急速");
+  const voiceText = scene?.cloud_url
     ? "重建结果可查看。语音导航使用后端配置的路线。"
     : scene?.voice_navigation_configured
     ? "说「去蓝杯」触发导航 · ID " + status.blue_cup_id
     : status.blue_cup_id == null ? "待配置「去蓝杯」指令 ID。" : "当前语音指令使用另一份路线文件。";
+  get("voice-config").textContent = voiceText +
+    (voiceBits.length ? "（" + voiceBits.join(" · ") + "）" : "");
   execution.textContent = stateLabels[status.state] || status.state;
   if (status.state === "stopped" && status.mode === "preview") execution.textContent = "预演已停止";
   const error = get("gateway-error");
