@@ -30,20 +30,21 @@ def load_route(path):
     return turn, distance
 
 
-def route_actions(turn_deg, distance_cm, level):
+def route_actions(turn_deg, distance_cm, level, backward=False):
     actions = []
     if turn_deg > 0:
         actions.append(("turn left", -level, level, turn_deg))
     elif turn_deg < 0:
         actions.append(("turn right", level, -level, -turn_deg))
     if distance_cm > 0:
-        actions.append(("forward", level, level, distance_cm))
+        sign = -1 if backward else 1
+        actions.append(("backward" if backward else "forward", sign*level, sign*level, distance_cm))
     return actions
 
 
-def timed_actions(turn_deg, distance_cm, level, forward_rate, turn_rate):
-    return [(name, left, right, amount / (forward_rate if name == "forward" else turn_rate))
-            for name, left, right, amount in route_actions(turn_deg, distance_cm, level)]
+def timed_actions(turn_deg, distance_cm, level, forward_rate, turn_rate, backward=False):
+    return [(name, left, right, amount / (forward_rate if name in ("forward", "backward") else turn_rate))
+            for name, left, right, amount in route_actions(turn_deg, distance_cm, level, backward)]
 
 
 def car_poster():

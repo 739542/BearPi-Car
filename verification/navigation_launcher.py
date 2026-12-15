@@ -1,5 +1,6 @@
 """Launcher lifecycle checks; never drive the car or open a browser."""
 import importlib.util
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -65,6 +66,57 @@ class Launcher(unittest.TestCase):
                 patch.object(self.module.OPENER, "open", side_effect=URLError(TimeoutError("HTTP timeout"))):
             with self.assertRaises(RuntimeError):
                 self.module.probe_backend("http://127.0.0.1:8876")
+
+    def browser_fixture(self, folder, edge_state=None, chrome_state=None, chrome=True):
+        root = Path(folder)
+        programs = root / 'programs'
+        local = root / 'local'
+        edge = programs / 'Microsoft/Edge/Application/msedge.exe'
+        chromium = programs / 'Google/Chrome/Application/chrome.exe'
+        for executable in ([edge, chromium] if chrome else [edge]):
+            executable.parent.mkdir(parents=True, exist_ok=True)
+            executable.touch()
+        for browser, state in [('Microsoft/Edge',edge_state),('Google/Chrome',chrome_state)]:
+            if state is not None:
+                path = local / browser / 'User Data/Local State'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({'hardware_acceleration_mode':{'enabled':state}}),encoding='utf-8')
+        env = {'ProgramFiles':str(programs),'ProgramFiles(x86)':str(root/'x86'),'LOCALAPPDATA':str(local)}
+        return env, edge, chromium
+
+    def test_app_prefers_chrome_when_edge_hardware_acceleration_is_disabled(self):
+        with TemporaryDirectory() as folder:
+            env, edge, chrome = self.browser_fixture(folder, edge_state=False)
+            with patch.dict(self.module.os.environ,env,clear=True), patch.object(self.module.subprocess,'Popen') as spawn:
+                self.module.open_app_window('http://127.0.0.1:8876')
+            self.assertEqual(spawn.call_args.args[0][0],str(chrome))
+            self.assertIn('--app=http://127.0.0.1:8876',spawn.call_args.args[0])
+            settings = Path(env['LOCALAPPDATA'])/'Microsoft/Edge/User Data/Local State'
+            self.assertIs(json.loads(settings.read_text())['hardware_acceleration_mode']['enabled'],False)
+
+    def test_app_retains_edge_preference_when_acceleration_is_not_disabled(self):
+        for setting in (None,True):
+            with self.subTest(setting=setting), TemporaryDirectory() as folder:
+                env,edge,chrome = self.browser_fixture(folder,edge_state=setting)
+                with patch.dict(self.module.os.environ,env,clear=True), patch.object(self.module.subprocess,'Popen') as spawn:
+                    self.module.open_app_window('http://127.0.0.1:8876')
+                self.assertEqual(spawn.call_args.args[0][0],str(edge))
+
+    def test_app_still_opens_when_only_software_browser_is_available(self):
+        with TemporaryDirectory() as folder:
+            env,edge,chrome = self.browser_fixture(folder,edge_state=False,chrome=False)
+            with patch.dict(self.module.os.environ,env,clear=True), patch.object(self.module.subprocess,'Popen') as spawn:
+                self.module.open_app_window('http://127.0.0.1:8876')
+            self.assertEqual(spawn.call_args.args[0][0],str(edge))
+
+    def test_invalid_browser_preferences_do_not_block_launch(self):
+        with TemporaryDirectory() as folder:
+            env,edge,chrome=self.browser_fixture(folder,edge_state=True)
+            path=Path(env['LOCALAPPDATA'])/'Microsoft/Edge/User Data/Local State'
+            path.write_text('broken JSON',encoding='utf-8')
+            with patch.dict(self.module.os.environ,env,clear=True), patch.object(self.module.subprocess,'Popen') as spawn:
+                self.module.open_app_window('http://127.0.0.1:8876')
+            self.assertEqual(spawn.call_args.args[0][0],str(edge))
 
 
 if __name__ == "__main__":

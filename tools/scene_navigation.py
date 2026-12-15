@@ -157,14 +157,29 @@ class AutoSceneNavigation(SceneNavigation):
         self._status_cache = {}
         self._planning_lock = Lock()
         self.scene_invalidated=False
+        self.history = ()
+
+    def edit_pose(self, source, pose=None):
+        if source in ('unknown', 'start'):
+            self.history = ()
+        super().edit_pose(source, pose)
+
+    def snapshot_state(self):
+        # Immutable history replacement lets planning finish outside the stop lock.
+        return self.source, self.revision, self.pose, self.history, self.scene_invalidated
 
     def plan_snapshot(self, target_id, state):
         snapshot = copy.copy(self)
-        snapshot.source, snapshot.revision, snapshot.pose = state
+        snapshot.source, snapshot.revision, snapshot.pose = state[:3]
+        if len(state) > 3:
+            snapshot.history, snapshot.scene_invalidated = state[3:]
+        if target_id == '__home':
+            return snapshot.plan_home()
         return snapshot.plan(target_id)
 
     def status(self, state=None):
-        source, revision, pose = state or (self.source, self.revision, self.pose)
+        state = state or self.snapshot_state()
+        source, revision, pose = state[:3]
         # This lock is deliberately independent of the gateway's motion/stop lock.
         with self._planning_lock:
             cached = self._status_cache.get(revision)
@@ -172,11 +187,17 @@ class AutoSceneNavigation(SceneNavigation):
                 return cached
             routes = {}
             for target_id in self.targets:
-                route = self.plan_snapshot(target_id, (source, revision, pose))
+                route = self.plan_snapshot(target_id, state)
                 if route:
                     routes[target_id] = {key: value for key, value in route.items() if key not in ("preview", "timed")}
+            home = self.plan_snapshot('__home', state)
             result = {"source": source, "revision": revision, "routes": routes,
-                      "needs_scene_refresh":self.scene_invalidated}
+                      "pose": dict(pose[0], up=self.initial_pose['up']) if pose else (self.initial_pose if source == 'start' else None),
+                      "home_route": {k:v for k,v in home.items() if k not in ('preview','timed')} if home else None,
+                      "home_unavailable_reason": ("已在拍摄时起点。" if source == 'start' else
+                          "当前位置未确认，不能估算返程。" if source == 'unknown' else
+                          "原路线返程未通过车身、障碍或未知区域检查。") if not home else "",
+                      "needs_scene_refresh":state[4] if len(state)>4 else self.scene_invalidated}
             self._status_cache.clear()
             self._status_cache[revision] = result
             return result
@@ -184,6 +205,8 @@ class AutoSceneNavigation(SceneNavigation):
     def plan(self, target_id):
         from auto_navigation_geometry import plan_grid_route
 
+        if self.scene_invalidated:
+            return None
         target = self.targets.get(target_id)
         if not target or self.source == "unknown" or target_id == self.source:
             return None
@@ -200,16 +223,20 @@ class AutoSceneNavigation(SceneNavigation):
             return None
         route["geometry"]["target"] = target["geometry"]["target"]
         route.pop("path", None)
+        return self._prepare_route(route)
+
+    def _prepare_route(self, route):
         preview, timed = [], []
         calibrated = True
         for leg in route["legs"]:
             angle, distance = leg["turn_deg"], leg["distance_cm"]
-            preview.extend(route_actions(angle, distance, self.level))
+            backward = leg.get('backward', False)
+            preview.extend(route_actions(angle, distance, self.level, backward))
             rate = self.right_rate if angle < 0 else self.left_rate
             if (angle and not rate) or (distance and not self.forward_rate):
                 calibrated = False
             elif calibrated:
-                timed.extend(timed_actions(angle, distance, self.level, self.forward_rate, rate))
+                timed.extend(timed_actions(angle, distance, self.level, self.forward_rate, rate, backward))
         if not preview:
             return None
         geometry = route["geometry"]
@@ -219,12 +246,19 @@ class AutoSceneNavigation(SceneNavigation):
         route.update(preview=preview, timed=timed if calibrated else None, live_ready=calibrated)
         return route
 
+    def plan_home(self):
+        from return_navigation import plan_retrace_home
+        if self.source in ('unknown', 'start') or not self.pose:
+            return None
+        route = plan_retrace_home(self.grid, self.history, self.pose[0], self.initial_pose)
+        return self._prepare_route(route) if route else None
+
+    def finish_home(self):
+        local = {k:self.initial_pose[k] for k in ('start','front')}
+        viewed = {k:[-p[0],-p[1],p[2]] for k,p in local.items()}
+        self.edit_pose('start', [local, viewed])
+
     def finish(self, target_id, route):
-        if route.get("contact_target"):
-            self.scene_invalidated=True
-            self.edit_pose("unknown")
-            self._status_cache.clear()
-            return
         path = route["waypoints"]
         if len(path) < 2:
             self.edit_pose("unknown")
@@ -239,4 +273,9 @@ class AutoSceneNavigation(SceneNavigation):
         front = [value + length * axis / distance for value, axis in zip(final, delta)]
         local = {"start": final, "front": front}
         viewed = {key: [-p[0], -p[1], p[2]] for key, p in local.items()}
+        record = copy.deepcopy(route)
+        if route.get('contact_target'):
+            record['return_contact_cells'] = copy.deepcopy(self.targets[target_id]['contact_plan']['target_cells'])
+            self.scene_invalidated = True
+        self.history = self.history + (record,)
         self.edit_pose(target_id, [local, viewed])

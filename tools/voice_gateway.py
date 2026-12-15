@@ -158,13 +158,13 @@ class VoiceGateway:
                 if self.step_unit == "s":
                     unit, seconds = "s", amount
                 else:
-                    unit = "cm" if name == "forward" else "deg"
+                    unit = "cm" if name in ("forward", "backward") else "deg"
                     seconds = None
                     if self.actions is not None and i < len(self.actions):
                         seconds = self.actions[i][3]
                 steps.append(dict(action=name, left=left, right=right, amount=amount, unit=unit, seconds=seconds))
             navigation = self.navigation
-            nav_state = (navigation.source, navigation.revision, navigation.pose) if isinstance(navigation, AutoSceneNavigation) else None
+            nav_state = navigation.snapshot_state() if isinstance(navigation, AutoSceneNavigation) else None
             result = dict(mode="live" if self.post else "preview", state=self.state,
                         calibration=self.calibration_status(),reconstruction_id=self.reconstruction_id,
                         scene_id=self.scene_id,
@@ -192,7 +192,7 @@ class VoiceGateway:
                     return 409, {"error": "请等待当前运动或停车任务结束。"}
                 if scene_id != self.scene_id or revision != str(navigation.revision):
                     return 409, {"error": "场景或起点已更新，请重新加载路线。"}
-                state = (navigation.source, navigation.revision, navigation.pose)
+                state = navigation.snapshot_state()
                 epoch = self.motion_epoch
         if isinstance(navigation, AutoSceneNavigation):
             route = navigation.plan_snapshot(target_id, state)
@@ -305,10 +305,14 @@ class VoiceGateway:
             if target_id == HOME_TARGET:
                 if self.navigation is None:
                     return 409, {"error": "回起点需要带 GS 场景的导航配置。"}
-                segment = self.navigation.plan_home()
+                if command_id is None and revision != str(self.navigation.revision):
+                    return 409, {"error": "起点已更新，请核对返程路线后再出发。"}
+                segment = prepared[3] if prepared else self.navigation.plan_home()
                 if segment is None:
-                    return 409, {"error": "已在起点，或当前位置未知。"}
+                    return 409, {"error": "已在起点、当前位置未知，或原路线返程未通过净空检查。"}
                 preview, actions = segment["preview"], segment["timed"]
+                if not preview or self.post and not actions:
+                    return 409, {"error": "返程缺少实测运动速度，请完成速度标定。"}
                 home = True
             elif target_id is not None:
                 if self.navigation and target_id in self.navigation.targets:
@@ -400,7 +404,7 @@ class VoiceGateway:
                     execute(actions, self.post, cancel)
             elif not stop_only and not cancel.is_set():
                 for name, left, right, amount in preview:
-                    unit = "s" if self.step_unit == "s" else ("cm" if name == "forward" else "deg")
+                    unit = "s" if self.step_unit == "s" else ("cm" if name in ("forward", "backward") else "deg")
                     print(f"[preview] {name}: wheels=({left:+d},{right:+d}), {amount:.2f} {unit}", flush=True)
         except Exception as exc:
             error = str(exc)

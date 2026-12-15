@@ -123,18 +123,18 @@
           <div id="candidate-list" class="target-list"></div>
         </details>
       </section>
+    </aside>
+    <section class="navigation-controls" aria-label="车辆与导航控制">
       <section class="panel side-panel" id="offline-setup">
         <h2>实车测试准备</h2>
-        <p class="muted reconstruction-info">连接 BearPi-Car 热点后，本页离线可用。“无法访问 Internet”正常，无需切回其他 Wi-Fi。</p>
         <p id="setup-connection" class="muted">正在读取连接状态…</p>
         <button id="setup-check" class="secondary-button" type="button">检查小车连接</button>
         <a href="http://192.168.4.1/voice/status" target="_blank" rel="noopener">查看小车状态</a>
-        <p class="muted reconstruction-info">若检测失败，请保持热点连接；启用了 Clash / VPN 的 TUN 模式时，可暂停 TUN 后再检查。</p>
         <details id="setup-calibration" class="equipment-settings" open>
-          <summary>测量小车速度（保存后复用）</summary>
+          <summary>速度标定</summary>
           <p id="setup-rates" class="muted"></p>
           <label>测试与导航档位<input id="setup-level" type="number" min="1" max="30" step="1" value="20" required></label>
-          <p class="muted reconstruction-info">5 cm 定位码已用于换算场景尺寸。这里测量的是小车每秒实际走多远，用于将路线距离换成电机运行时间，保存后无需每次重测。下面按钮会让实车短动；当前直行路线只需填写前进距离。</p>
+          <p class="muted reconstruction-info">以下按钮会让小车短动。</p>
           <div class="setup-buttons">
             <button id="setup-forward" class="secondary-button" type="button">前进 1 秒</button>
             <button id="setup-backward" class="secondary-button" type="button">后退 1 秒</button>
@@ -147,12 +147,11 @@
           <button id="setup-save" class="primary-button" type="button">保存速度到本机</button>
         </details>
         <p id="setup-feedback" class="muted reconstruction-info" role="status"></p>
-        <p class="muted reconstruction-info">短动后把车摆回拍摄起点并对准车头，再点击下方“重置起点”。选杯子预览，勾选摆放确认后出发。撞杯后需将车和杯子都恢复原位，再重新设为导航场景测试。</p>
         <button id="setup-reset" class="secondary-button" type="button">已摆回起点，重置定位</button>
       </section>
       <section class="panel side-panel">
         <h2>路线预览</h2>
-        <p id="route-empty" class="muted">选择蓝杯查看转向、距离和计划停车点。</p>
+        <p id="route-empty" class="muted" hidden></p>
         <div id="route" hidden>
           <ol id="route-steps" class="route-steps"></ol>
           <p id="route-note" class="muted route-note">路线基于拍摄时的位置。小车没有实时定位。</p>
@@ -165,13 +164,14 @@
         </div>
         <div id="navigation-position" class="reconstruction-info" hidden>
           <p id="navigation-source" class="muted"></p>
+          <button id="navigation-home" class="secondary-button" type="button" disabled>回到起点</button>
+          <p id="home-availability" class="muted reconstruction-info" role="status"></p>
           <button id="navigation-reset" class="secondary-button" type="button">重置起点</button>
           <p id="navigation-message" class="muted reconstruction-info" role="status" hidden></p>
         </div>
       </section>
       <section class="panel side-panel activity">
         <h2>指令与执行</h2>
-        <p id="voice-config" class="muted">正在读取语音配置</p>
         <dl>
           <div><dt>最近指令</dt><dd id="command">—</dd></div>
           <div><dt>执行状态</dt><dd id="execution" role="status">等待后端</dd></div>
@@ -179,7 +179,7 @@
         <p id="gateway-error" class="error" role="status" hidden></p>
         <p id="stop-feedback" class="muted" role="status" hidden></p>
       </section>
-    </aside>
+    </section>
   </main>
 </body>
 </html>

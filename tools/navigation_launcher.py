@@ -77,15 +77,43 @@ def ensure_backend(command, url, runtime, timeout=30):
     raise RuntimeError("后端仍未就绪，请查看日志：" + str(log_path))
 
 
+def app_browser_candidates():
+    """Prefer browsers whose settings do not explicitly disable GPU acceleration.
+
+    Software WebGL (SwiftShader) makes an otherwise identical GS scene slow in
+    app mode. Read only the setting; never change a user's global browser prefs.
+    Unknown/missing preferences retain the existing Edge-first ordering.
+    """
+    local = os.environ.get('LOCALAPPDATA')
+    candidates = []
+    for directory, browser_path, profile_path in (
+            ('ProgramFiles(x86)', 'Microsoft/Edge/Application/msedge.exe', 'Microsoft/Edge'),
+            ('ProgramFiles', 'Microsoft/Edge/Application/msedge.exe', 'Microsoft/Edge'),
+            ('ProgramFiles', 'Google/Chrome/Application/chrome.exe', 'Google/Chrome'),
+            ('ProgramFiles(x86)', 'Google/Chrome/Application/chrome.exe', 'Google/Chrome'),
+            ('LOCALAPPDATA', 'Google/Chrome/Application/chrome.exe', 'Google/Chrome')):
+        location = os.environ.get(directory)
+        if not location:
+            continue
+        browser = Path(location) / browser_path
+        if not browser.is_file():
+            continue
+        disabled = False
+        if local:
+            try:
+                settings = json.loads((Path(local) / profile_path / 'User Data/Local State').read_text(encoding='utf-8'))
+                disabled = settings.get('hardware_acceleration_mode', {}).get('enabled') is False
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
+        candidates.append((disabled, browser))
+    return [browser for _, browser in sorted(candidates, key=lambda item: item[0])]
+
+
 def open_app_window(url):
-    for directory, browser_path in (("ProgramFiles(x86)", "Microsoft/Edge/Application/msedge.exe"),
-                                    ("ProgramFiles", "Microsoft/Edge/Application/msedge.exe"),
-                                    ("ProgramFiles", "Google/Chrome/Application/chrome.exe")):
-        browser = Path(os.environ.get(directory, "")) / browser_path
-        if browser.is_file():
-            subprocess.Popen([str(browser), "--app=" + url, "--window-size=1280,900"],
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return
+    for browser in app_browser_candidates():
+        subprocess.Popen([str(browser), "--app=" + url, "--window-size=1280,900"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
     webbrowser.open(url, new=1)
 
 

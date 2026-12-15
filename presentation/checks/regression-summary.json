@@ -1,0 +1,132 @@
+{
+  "timestampChina": "2026-12-05T19:04:40+08:00",
+  "tests": [
+    {
+      "log": "checks/auto_activation-final.log",
+      "kind": "python",
+      "count": 11,
+      "passed": true
+    },
+    {
+      "log": "checks/auto_geometry-final.log",
+      "kind": "python",
+      "count": 23,
+      "passed": true
+    },
+    {
+      "log": "checks/auto_targets-final.log",
+      "kind": "python",
+      "count": 30,
+      "passed": true
+    },
+    {
+      "log": "checks/car_marker-final.log",
+      "kind": "node",
+      "count": null,
+      "passed": true
+    },
+    {
+      "log": "checks/departure_availability-final.log",
+      "kind": "node",
+      "count": null,
+      "passed": true
+    },
+    {
+      "log": "checks/gs_mask_outline-final.log",
+      "kind": "python",
+      "count": 3,
+      "passed": true
+    },
+    {
+      "log": "checks/navigation_launcher-final.log",
+      "kind": "python",
+      "count": 6,
+      "passed": true
+    },
+    {
+      "log": "checks/reconstruction_recovery-final.log",
+      "kind": "python",
+      "count": 5,
+      "passed": true
+    },
+    {
+      "log": "checks/return_home-final.log",
+      "kind": "node",
+      "count": null,
+      "passed": true
+    },
+    {
+      "log": "checks/target_candidates-final.log",
+      "kind": "node",
+      "count": null,
+      "passed": true
+    },
+    {
+      "log": "checks/test_car_connection-final.log",
+      "kind": "python",
+      "count": 2,
+      "passed": true
+    },
+    {
+      "log": "checks/test_contact_navigation-final.log",
+      "kind": "python",
+      "count": 5,
+      "passed": true
+    },
+    {
+      "log": "checks/test_live_startup-final.log",
+      "kind": "python",
+      "count": 4,
+      "passed": true
+    },
+    {
+      "log": "checks/test_offline_setup-final.log",
+      "kind": "python",
+      "count": 5,
+      "passed": true
+    },
+    {
+      "log": "checks/test_return_home-final.log",
+      "kind": "python",
+      "count": 13,
+      "passed": true
+    },
+    {
+      "log": "checks/test_target_catalogue-final.log",
+      "kind": "python",
+      "count": 5,
+      "passed": true
+    },
+    {
+      "log": "checks/test_vehicle_footprint-final.log",
+      "kind": "python",
+      "count": 5,
+      "passed": true
+    },
+    {
+      "log": "checks/voice_gateway_test-final.log",
+      "kind": "python",
+      "count": 12,
+      "passed": true
+    },
+    {
+      "log": "checks/voice_poll-final.log",
+      "kind": "python",
+      "count": 1,
+      "passed": true
+    },
+    {
+      "log": "checks/voice_turns-final.log",
+      "kind": "python",
+      "count": 8,
+      "passed": true
+    },
+    {
+      "log": "checks/desktop-controls.log",
+      "kind": "python",
+      "count": 8,
+      "passed": true
+    }
+  ],
+  "totalPythonCases": 146
+}

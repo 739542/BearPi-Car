@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BearPi-Car｜技术汇报骨架</title><link rel="stylesheet" href="base.css"><link rel="stylesheet" href="theme.css">
+<script src="diagrams-data.js" defer></script><script src="engine.js" defer></script><script src="animations.js" defer></script></head>
+<body><main id="viewport" aria-label="技术汇报"><div id="stage"><section class="slide" id="slide-1" data-slide-index="1" data-slide-id="capability-map" data-layout="hero" data-theme-accent="blue" aria-labelledby="title-1">
+  <header><p class="eyebrow">BEARPI-CAR · 01 / 11</p><h1 id="title-1">让小车听懂并走向目标</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">BearPi-Car</li>
+<li data-step="2">Hi3861 · 差速驱动</li>
+<li data-step="3">离线语音 · 多端操控</li>
+<li data-step="4">三维重建 · 标定导航</li></ul>
+    <div class="visual-stage" data-visual-id="capability-map" data-spec-ref="capabilityMap" role="group" aria-label="让小车听懂并走向目标可视化占位"><p class="visual-fallback">操控 → 感知 → 规划 → 执行</p></div>
+  </div>
+  <footer class="source-line">源码依据：README.md · firmware/motor_test.c（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>各位老师好，今天汇报 BearPi-Car。项目从两只电机的点动调试出发，逐步形成手机驾驶、电脑路线编排、离线语音遥控和照片场景导航。底层是 Hi3861 差速小车，语音由独立模块识别，三维处理放在电脑上完成。今天我重点说明不同入口如何连接到同一套轮控能力，以及场景中的目标如何变成可执行动作。这里的导航基于拍摄场景和运动标定，车辆目前没有实时定位反馈。</p><details><summary>技术细节与证据</summary><ul><li>车端：BearPi-HM Nano / Hi3861；OpenHarmony SDK、CMSIS-RTOS2 接口。</li><li>语音识别在 SEN0539 / DF2301Q 模块完成，手持板读取命令 ID。</li><li>照片重建、分割、导航及 Dashboard 在电脑运行；无必需云端服务。</li></ul><p>README.md；firmware/motor_test.c；voice_remote/main.c；tools/voice_gateway.py</p></details></aside>
+</section>
+<section class="slide" id="slide-2" data-slide-index="2" data-slide-id="evolution" data-layout="bento-grid" data-theme-accent="blue" aria-labelledby="title-2">
+  <header><p class="eyebrow">BEARPI-CAR · 02 / 11</p><h1 id="title-2">能力沿三条主线演进</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">点动 → USB → 热点驾驶</li>
+<li data-step="2">离线口令 → 本地直控</li>
+<li data-step="3">照片 → 目标 → 路线</li>
+<li data-step="4">难点：控制权、尺度、停车</li></ul>
+    <div class="visual-stage" data-visual-id="evolution" data-spec-ref="evolution" role="group" aria-label="能力沿三条主线演进可视化占位"><p class="visual-fallback">输入连续化 · 算力分层 · 证据可追溯</p></div>
+  </div>
+  <footer class="source-line">源码依据：docs/design.md · voice_remote/config.h（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>演进主要沿三条线展开。第一条把离散点动扩展为 USB 键盘和摇杆，再把网页直接放进车端，解决手机驾驶对电脑中转的依赖。第二条加入语音：基础动作可以由手持板直接控制小车，扩展任务交给电脑。第三条从照片恢复空间，再把物体定位和路径生成连接起来。真正贯穿这些阶段的难点，是多个入口争用控制权、失联后怎样停车，以及如何把重建坐标换算成厘米。旧设计文档保留了早期分期，因此本汇报以当前实现说明能力，以日志单独说明验证范围。</p><details><summary>技术细节与证据</summary><ul><li>docs/design.md 保留了阶段 1–5 的历史叙述，语音“待开发”不代表当前源码状态。</li><li>当前手持 VOICE_LOCAL_CONTROL 默认 1；左右转须配置学习 ID，config.h 默认均为 0。</li><li>原路返回、环绕和路线预览依靠输入/时序；不具备轨迹闭环。</li></ul><p>docs/design.md；voice_remote/config.h；voice_remote/voice_control.c；tools/auto_scene_targets.py</p></details></aside>
+</section>
+<section class="slide" id="slide-3" data-slide-index="3" data-slide-id="system-arch" data-layout="architecture-flow" data-theme-accent="blue" aria-labelledby="title-3">
+  <header><p class="eyebrow">BEARPI-CAR · 03 / 11</p><h1 id="title-3">端侧控车，上位机做感知</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">车端：热点、邮箱、轮控</li>
+<li data-step="2">手持：识别 ID 与基础动作</li>
+<li data-step="3">电脑：语义、规划、看板</li></ul>
+    <div class="visual-stage" data-visual-id="system-arch" data-spec-ref="systemArch" role="group" aria-label="端侧控车，上位机做感知可视化占位"><p class="visual-fallback">HTTP 会话 / USB → 左右轮</p></div>
+  </div>
+  <footer class="source-line">源码依据：firmware/wireless.c · tools/voice_gateway.py（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>系统可以看成三个协作节点。车端提供热点、网页和 HTTP 服务，同时管理无线轮控会话与电机任务。手持板加入这个热点，读取语音模块的命令 ID；基础动作直接走车端控制接口，导航等扩展命令进入语音邮箱。电脑按需轮询邮箱，并承担重建、语义识别、路径规划和 Dashboard。浏览器看板与网关同源，已准备好的模型可在本机离线查看。USB 串口是另一条调试和控制通道，但它没有纳入无线会话统一仲裁，所以不能把这张图讲成所有来源已经自动互斥。整个系统也不需要云端替车辆作运动决策。</p><details><summary>技术细节与证据</summary><ul><li>车端 AP：BearPi-Car，2.4 GHz 信道 6，192.168.4.1:80，DHCP。</li><li>Web 与手持直控：POST /control；扩展语音：POST /voice/command → GET /tasks/next → 网关。</li><li>电脑网关默认 127.0.0.1:8766；桌面导航启动器使用 8876；语音监控默认 8770。</li><li>USB：115200 波特率 AT+CAR / AT+DRIVE / AT+JOY；无线 session 没有统一仲裁 USB。</li></ul><p>firmware/wireless.c；tools/voice_gateway.py；tools/navigation_launcher.py；tools/voice_monitor.py；tools/usb_car_control.py</p></details></aside>
+</section>
+<section class="slide" id="slide-4" data-slide-index="4" data-slide-id="firmware-control" data-layout="code-and-diagram" data-theme-accent="blue" aria-labelledby="title-4">
+  <header><p class="eyebrow">BEARPI-CAR · 04 / 11</p><h1 id="title-4">轮控入口收敛到固件</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">左 M2：DIR12 / PWM8</li>
+<li data-step="2">右 M1：DIR10 / PWM7</li>
+<li data-step="3">普通 60% · 急速 100%</li>
+<li data-step="4">600ms 会话 · 700ms 看门狗</li></ul>
+    <div class="visual-stage" data-visual-id="firmware-control" data-spec-ref="firmwareControl" role="group" aria-label="轮控入口收敛到固件可视化占位"><p class="visual-fallback">arm → drive → stop</p></div>
+  </div>
+  <footer class="source-line">源码依据：firmware/motor_test.c · firmware/wireless.c（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>车端用一个统一函数接收逻辑左右轮指令，再集中映射到物理电机。当前源码的左轮是 M2，右轮是 M1，方向高电平为前进。普通模式满输入对应百分之六十占空比，急速为百分之百，这些是电气输出，不是车速。HTTP 控制先申请会话，再携带递增序号发送左右轮值，最后释放会话。两种超时需要分清：六百毫秒会话过期在后续请求到达时检查，而七百毫秒电机看门狗由任务主动检查。构建时先嵌入网页，脚本再临时选择 SDK 组件，并保证恢复原配置。最新轮序与极性组合已经写进源码，硬件文档仍要求烧录后复测，不能用旧启动日志替它背书。</p><details><summary>技术细节与证据</summary><ul><li>DRI0044 / TB6612FNG；MiniQ ROB0049 底盘约 122 mm，轮径 42 mm（硬件文档规格）。</li><li>CarSetWheels(l,r,fast)：输入 −30…30；峰值≤15 保持，峰值&gt;15 映射至 60/100；轮值 20 普通模式映射 30% PWM。</li><li>StartWheels：M1=右轮 PWM0/IO7，M2=左轮 PWM1/IO8；PwmStart(port,duty*400,40000)，100% 置 GPIO 高，不把 40000 当 Hz。</li><li>POST /control，X-Car-Control: 1；纯文本 arm / arm-fast / drive SESSION SEQ L R / stop / status。拒绝无效请求返回 409。</li><li>无线会话 600 ms 在下一次 control 请求检查；电机任务约 10 ms 检查、700 ms 未刷新主动停；换向需停约 100 ms。</li><li>tools/embed_web.py 替换 api 后嵌入 web_assets.h；BUILD.gn 编译两个 C 文件；build_car.py 用 fcntl 锁、finally 恢复 SDK BUILD.gn，成功后才导出哈希。</li></ul><p>firmware/motor_test.c；firmware/wireless.c；firmware/BUILD.gn；firmware/build_car.py；tools/embed_web.py；docs/hardware.md</p></details></aside>
+</section>
+<section class="slide" id="slide-5" data-slide-index="5" data-slide-id="cockpit-demo" data-layout="split-demo" data-theme-accent="blue" aria-labelledby="title-5">
+  <header><p class="eyebrow">BEARPI-CAR · 05 / 11</p><h1 id="title-5">多端共享逻辑轮控</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">Web：双指油门与转向</li>
+<li data-step="2">Desktop：摇杆与路线</li>
+<li data-step="3">松手、失焦触发停车</li></ul>
+    <div class="visual-stage" data-visual-id="cockpit-demo" data-spec-ref="interaction" role="group" aria-label="多端共享逻辑轮控可视化占位"><img src="assets/cockpit.gif" alt="仓库手机驾驶台网页录屏，展示普通与急速界面" width="1055" height="488"><p class="visual-caption">驾驶台网页录屏 · 非车辆轨迹录像</p></div>
+  </div>
+  <footer class="source-line">源码依据：web/app.js · web/board_transport.js（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>手机侧的交互是两只手分别控制油门和转向，松开油门即请求停车；失焦、切页和页面隐藏也会结束驾驶。需要注意，源码里的网页原始通信层还保留早期网桥格式，烧进车端前会被替换成板端纯文本协议，因此不能直接拿原 app.js 的 JSON 请求描述实车接口。电脑端提供键盘、圆形摇杆和 JSON 路线编排，路线执行等待匹配的动作和停车回执。右侧素材是仓库真实的驾驶台录屏，它展示界面交互，不证明车辆按图中路线行走。无论手机还是电脑，显示的轨迹都是输入或计划的示意。</p><details><summary>技术细节与证据</summary><ul><li>web/app.js 的原 api 面向早期网桥；板端构建用 board_transport.js 替换成纯文本 /control。</li><li>Web tick=100 ms；记录 [相对毫秒,x,y] 至 localStorage；两种模式及录制重演。</li><li>desktop/joystick.py：半径死区 .10，倒车在水平轴下 10° 区间平滑交换轮值；AT+JOY 每轮两位，30 为中点。</li><li>desktop/routes.py：1–40 步，每步1–20次，合计≤80次；每次点动约500 ms，40秒只计动作时长，不含等待回执/间隔。</li><li>cockpit.gif：1055×488，17帧；README 将其描述为手机驾驶台网页录屏，不能当作车辆运动实测视频。</li></ul><p>web/app.js；web/board_transport.js；desktop/control_panel.py；desktop/panel_features.py；desktop/joystick.py；desktop/routes.py；docs/media/cockpit.gif</p></details></aside>
+</section>
+<section class="slide" id="slide-6" data-slide-index="6" data-slide-id="voice-state" data-layout="architecture-flow" data-theme-accent="blue" aria-labelledby="title-6">
+  <header><p class="eyebrow">BEARPI-CAR · 06 / 11</p><h1 id="title-6">基础语音可脱离电脑</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">I²C1：0x64 / 100kHz</li>
+<li data-step="2">读取 → 去重 → 分流</li>
+<li data-step="3">前后 500ms · 转向 300ms</li>
+<li data-step="4">停车取消本地并上报</li></ul>
+    <div class="visual-stage" data-visual-id="voice-state" data-spec-ref="voiceState" role="group" aria-label="基础语音可脱离电脑可视化占位"><p class="visual-fallback">首次读数仅建基线；左右转须配置 ID</p></div>
+  </div>
+  <footer class="source-line">源码依据：voice_remote/main.c · voice_remote/command.c（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>手持固件已经拆成清晰的模块。main 负责 I²C 读取和按钮唤醒，command 管事件去重与队列，remote 管 Wi-Fi，voice_http 管 HTTP，voice_control 执行基础动作。识别结果约每一百毫秒读取一次，首次读数只建立基线，避免上电重放旧口令。默认前后动作持续五百毫秒；学习 ID 配好后，左右转持续三百毫秒，源码专门使用轮值十八，和前后的二十不同。基础动作不再转交电脑，停车则同时取消本地动作并进入邮箱。离线事件和过期上报会丢弃。这里的本地执行仍然依赖与车端热点连通，并不表示语音模块直接驱动电机。</p><details><summary>技术细节与证据</summary><ul><li>main.c：IO00/01=I²C1；SDK 地址传入0x64&lt;&lt;1；读寄存器0x02，写0x03播放应答；F1=IO11，20 ms采样、两次一致判定。</li><li>VoiceReader / VoiceRemote / VoiceLocal 三线程；command.c 在首次成功读数建立基线，变化事件去重，失败读保留前值。</li><li>本地前后轮值默认20；voice_control.c 的 TURN_LEVEL=18 覆盖转向轮值。VOICE_LEFT_ID/RIGHT_ID 默认0，当前本地配置未覆盖，故左右转未启用。</li><li>command.c 上报队列8条、500ms有效，离线清空；remote.c 扫描匹配BSSID，freq=0异步连接，DHCP后置online。</li><li>voice_http.c：连接/发送/接收共享180ms期限，一次尝试；本地 arm→drive，每轮循环后等待100ms→stop；24走上报且取消本地动作。</li></ul><p>voice_remote/main.c；voice_remote/command.c；voice_remote/remote.c；voice_remote/voice_control.c；voice_remote/voice_http.c；voice_remote/config.h</p></details></aside>
+</section>
+<section class="slide" id="slide-7" data-slide-index="7" data-slide-id="voice-pipeline" data-layout="pipeline-steps" data-theme-accent="blue" aria-labelledby="title-7">
+  <header><p class="eyebrow">BEARPI-CAR · 07 / 11</p><h1 id="title-7">扩展口令映射为任务</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">ID → 邮箱 → 意图 → 动作</li>
+<li data-step="2">车端邮箱：4条 / 2秒</li>
+<li data-step="3">映射表承载导航与宏</li>
+<li data-step="4">监控区分识别、上报、本地</li></ul>
+    <div class="visual-stage" data-visual-id="voice-pipeline" data-spec-ref="voicePipeline" role="group" aria-label="扩展口令映射为任务可视化占位"><p class="visual-fallback">24 优先停车；未知映射返回 422</p></div>
+  </div>
+  <footer class="source-line">源码依据：firmware/wireless.c · tools/voice_gateway.py（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>扩展语音走的是事件链路。手持板把命令 ID 和事件号送进车端邮箱，电脑主动取任务，再通过 JSON 映射表解析为意图。邮箱只保留四条、约两秒有效，停车到达时会清理排队任务并请求停车。映射表支持目标、回起点、调速和宏，但学习 ID 仍要和实物模块核对。审计还发现，急速意图目前只改了网关状态，执行器仍申请普通会话；宏内停车也没有单独执行，因此汇报不把这些当成完整成果。监控页把识别、本地执行和上报结果分开，帮助定位问题；其中日志时间差不是端到端识别延迟。</p><details><summary>技术细节与证据</summary><ul><li>车端 POST /voice/command 接收 {command_id,event_id}；GET /tasks/next 带 X-Car-Control: 1，有任务200、空204。</li><li>网关 read_car_tasks 每次处理后等待0.1s；voice_map.py 验证9类意图，宏1–12步，不允许嵌套宏。</li><li>voice_map.json：22前进、23后退、24停车；5/6映射±30°，7蓝杯、8 figurine、9 home、10 macro、11 fast、12 level。学习 ID 是配置，不能视作模块固定词表。</li><li>fast 意图只设置 self.fast，当前 execute 仍申请 arm，未接入 arm-fast；macro 的 stop 子步骤被跳过，结束由 execute 的 finally 停车。不能宣称这些扩展语义完整落地。</li><li>voice_monitor.py：串口115200；HTTP 8770 的 GET /api/state；report_ms为电脑收到ID日志至上报日志的间隔，不是语音识别延迟；/api/inject只注入监控事件。</li><li>网关默认live等待连接；--preview纯软件；--watch-car只GET状态；--poll-car才消费邮箱。</li></ul><p>firmware/wireless.c；tools/voice_gateway.py；tools/voice_map.py；tools/voice_map.json；tools/voice_monitor.py；tools/run_car_route.py</p></details></aside>
+</section>
+<section class="slide" id="slide-8" data-slide-index="8" data-slide-id="reconstruction-pipeline" data-layout="pipeline-steps" data-theme-accent="blue" aria-labelledby="title-8">
+  <header><p class="eyebrow">BEARPI-CAR · 08 / 11</p><h1 id="title-8">几何与语义共同定位目标</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">SIFT → 匹配 → 稀疏重建</li>
+<li data-step="2">Brush → Gaussian PLY</li>
+<li data-step="3">DINO + SAM 2.1 → 掩码</li>
+<li data-step="4">多视角关联 → 三维目标</li></ul>
+    <div class="visual-stage" data-visual-id="reconstruction-pipeline" data-spec-ref="reconstructionPipeline" role="group" aria-label="几何与语义共同定位目标可视化占位"><p class="visual-fallback">视觉外壳用于轮廓展示</p></div>
+  </div>
+  <footer class="source-line">源码依据：tools/reconstruct_scene.py · tools/train_gaussians.py（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>三维部分首先通过 SIFT 特征和穷举匹配恢复相机位姿与稀疏点；如果配置了 Brush，再利用这些相机和已注册照片训练 Gaussian Splatting，提供实景浏览。语义链路则由 Grounding DINO 给出检测框，SAM 二点一生成掩码。单张图里出现一个杯子还不够，程序用跨视角共享的三维轨迹关联实例，只有多视角一致的点才产生可信目标。对于杯子的完整外形，历史工具把多个掩码投影到体素空间求交；新显示链路也可以筛选落在多个掩码里的高斯中心。两者都是改善轮廓展示，不能因此放宽导航的几何和通路检查。训练步数与高斯数量上限是配置，不是本次运行实测性能。</p><details><summary>技术细节与证据</summary><ul><li>reconstruct_scene.py：SIFT、穷举匹配、增量建图；优先可用CUDA，否则CPU；一次受限初始化重试用8°，不等于重建精度。</li><li>train_gaussians.py：Brush max-resolution=1200、max-splats=180000、refine-every=50；网关默认2500步，独立重建CLI默认3000步；均为配置上限/默认值。</li><li>segment_tabletop.py：grounding-dino-tiny + sam2.1-hiera-tiny；自动流程仅本地缓存权重；独立单图CLI允许下载。</li><li>auto_scene_targets.py：同类跨视角共享至少3条轨迹、相互最佳匹配；实例至少2视角，至少6个可靠三维点；拒绝同视角重叠歧义。</li><li>cup_visual_hull.py：至少3个共享注册视角，掩码膨胀4像素；体素投影求交→最大连通分量→边界凸包。gs_mask_outline.py另以掩码筛选稠密GS中心生成显示轮廓。</li></ul><p>tools/reconstruct_scene.py；tools/train_gaussians.py；tools/segment_tabletop.py；tools/auto_scene_targets.py；tools/cup_visual_hull.py；tools/gs_mask_outline.py</p></details></aside>
+</section>
+<section class="slide" id="slide-9" data-slide-index="9" data-slide-id="navigation-demo" data-layout="code-and-diagram" data-theme-accent="blue" aria-labelledby="title-9">
+  <header><p class="eyebrow">BEARPI-CAR · 09 / 11</p><h1 id="title-9">坐标变路线，标定变时长</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">蓝杯：左转 10.3423°</li>
+<li data-step="2">规划前进 36.8129cm</li>
+<li data-step="3">历史方案：接触后推进3cm</li>
+<li data-step="4">新场景：轮廓检查与 A*</li></ul>
+    <div class="visual-stage" data-visual-id="navigation-demo" data-spec-ref="navigationDemo" role="group" aria-label="坐标变路线，标定变时长可视化占位"><p class="visual-fallback">规划值 · 非实时定位；实车需速度标定</p></div>
+  </div>
+  <footer class="source-line">源码依据：dashboard/demo/scene_push_blue_cup.json · dashboard/demo/scene.json（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>这页用仓库里的真实蓝杯案例。文件记录的输入间隙是三十四厘米，计算得到左转十点三四度、前进三十六点八一厘米，终点设置为接触后再推进三厘米。这是历史规划文件中的数值，不是实车到达精度。旧流程用多视角前后点恢复朝向，再通过相似变换把路线对齐到 GS；新自动流程使用五厘米 ArUco 标记恢复尺度和车头，结合桌面和障碍栅格检查车身通路。圆形车使用膨胀栅格 A 星，矩形车还检查转弯扫过的空间。最后根据同档位测得的厘米每秒、角度每秒换成动作时长。执行结束只更新预计位姿；接触后需更新场景才能做新物体任务；最新实现允许沿已执行路径检查倒车返程，但倒车暂用前进标定速度估算。它是一条可检查的开环任务链，还不是实时自主驾驶。</p><details><summary>技术细节与证据</summary><ul><li>scene_push_blue_cup.json：measured_gap_cm=34，stand_off_cm=−3，push_cm=3，cm_per_scene_unit=5.164140031145244。完整原始geometry保留于diagrams-spec.json。</li><li>plan_car_route.py：前后点多视图三角化（SVD初值、soft_l1重投影优化），投影到桌面，atan2求转角，杯子方向5%分位估计近表面，实测间隙恢复尺度。</li><li>align_navigation_gs.py：至少3个共用注册照片、照片SHA-256一致；非共线相机中心SVD相似变换；查看器再作[-x,-y,z]。</li><li>自动场景用ArUco DICT_4X4_50/ID0、黑边5cm；桌面SVD拟合，至少两视角支持栅格；圆车膨胀栅格A*，矩形车优先检查直达再8朝向局部A*与扫掠。</li><li>run_car_route.py：t直行=d/v，t转向=|θ|/ω；刷新0.1s，动作间零轮值0.15s，finally stop；scene_id/revision/motion_epoch阻止旧计划发车。</li><li>当前自动contact与旧push不同：近杯间隙默认2cm，终点进入估计杯界1cm；接触执行后使场景失效。</li><li>Dashboard以SuperSplat同源查看GS、搜索/点击目标；连续导航使用预计位姿，无实时定位和动态绕障。</li><li>审计期间工作树新增return_navigation.py：矩形车沿已执行路径倒车、撤销原转角，逐段扫掠检查；仅初始离开接触点可豁免该目标独占栅格。倒车暂用前进标定速度。接触后的物体任务仍失效，但可检查返程。</li></ul><p>dashboard/demo/scene_push_blue_cup.json；dashboard/demo/scene.json；tools/plan_car_route.py；tools/align_navigation_gs.py；tools/auto_navigation_geometry.py；tools/vehicle_footprint.py；tools/contact_navigation.py；tools/scene_navigation.py；tools/run_car_route.py；dashboard/dashboard.js；tools/return_navigation.py；verification/test_return_home.py</p></details></aside>
+</section>
+<section class="slide" id="slide-10" data-slide-index="10" data-slide-id="verification-board" data-layout="metrics-board" data-theme-accent="blue" aria-labelledby="title-10">
+  <header><p class="eyebrow">BEARPI-CAR · 10 / 11</p><h1 id="title-10">验证证据按层分开</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">固件：哈希与启动摘录</li>
+<li data-step="2">交互：触控、回执、停车</li>
+<li data-step="3">几何：标定、障碍、旧场景</li>
+<li data-step="4">最新轮序仍待烧录复测</li></ul>
+    <div class="visual-stage" data-visual-id="verification-board" data-spec-ref="verification" role="group" aria-label="验证证据按层分开可视化占位"><p class="visual-fallback">启动成功 ≠ 全链路实车验收</p></div>
+  </div>
+  <footer class="source-line">源码依据：verification/v12-manifest.json · verification/boot-v12.txt（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>工程质量的核心是让证据和结论对应。构建清单记录二进制与源码哈希，启动摘录证明历史 v12 已上电停车并开启热点，但清单中的硬件测试标志仍是打包时的未运行。软件回归覆盖手机双指和松手、桌面回执，以及新场景标定、未知区域阻挡、矩形车转向扫掠和旧路线拒绝。一个很重要的修正是把耗时规划放到停车锁外，并用版本与运动代次防止旧结果发车。最新轮序和极性已修改源码，仍需对应硬件复测。因此我们不把历史启动、模拟测试和最新实车结果混为一谈。</p><details><summary>技术细节与证据</summary><ul><li>verification/v11-manifest.json 与 v12-manifest.json 的hardware_test均为NOT_RUN；随后boot-v12.txt证明v12启动停车、版本及AP就绪。</li><li>当前 motor_test.c 哈希与v12清单source_sha256不同；不能将旧清单覆盖当前轮序/极性修正或语音邮箱。</li><li>mobile.cjs拦截HTTP验证双指、急速会话、松手、重演中止和3种视口；desktop/test_controls.py用模拟串口验证回执/失焦。</li><li>auto_activation.py：旧scene/revision拒绝、规划不阻塞停车；auto_geometry.py/auto_targets.py：几何门槛与关联；test_contact_navigation.py：仅目标网格例外与接触失效。</li><li>本次运行结果、失败与未运行项以checks/和VALIDATION.md为准；测试夹具参数不得转写成实测车速/精度。</li></ul><p>verification/v12-manifest.json；verification/boot-v12.txt；verification/mobile.cjs；verification/auto_activation.py；verification/auto_geometry.py；verification/test_contact_navigation.py；docs/hardware.md</p></details></aside>
+</section>
+<section class="slide" id="slide-11" data-slide-index="11" data-slide-id="roadmap" data-layout="closing" data-theme-accent="blue" aria-labelledby="title-11">
+  <header><p class="eyebrow">BEARPI-CAR · 11 / 11</p><h1 id="title-11">下一步补齐运动反馈</h1></header>
+  <div class="slide-body"><ul class="key-points"><li data-step="1">已实现：多端与语音入口</li>
+<li data-step="2">已实现：照片到路线候选</li>
+<li data-step="3">待验收：轮序与整链路</li>
+<li data-step="4">后续：闭环定位与运动标定</li></ul>
+    <div class="visual-stage" data-visual-id="roadmap" data-spec-ref="roadmap" role="group" aria-label="下一步补齐运动反馈可视化占位"><p class="visual-fallback">先量化复测，再扩展自主能力</p></div>
+  </div>
+  <footer class="source-line">源码依据：docs/design.md · docs/hardware.md（完整索引见讲稿）</footer>
+  <aside class="speaker-notes" hidden><p>总结来看，项目的价值是把嵌入式轮控、多端交互、离线语音和三维场景处理连接成一条能追溯的任务链。下一步先完成当前轮序与极性的实车复测，再在同档位记录速度、停止距离、口令触发情况和路线终点偏差。同时补齐扩展意图与取消并发的专项验证。之后再考虑编码器或视觉定位反馈，把预计位姿逐步替换为测得的位姿。这样新增能力都有明确的验收依据。我的汇报到这里，谢谢。</p><details><summary>技术细节与证据</summary><ul><li>当前成果是源码实现与分层验证；不宣称语音识别率、最高车速、定位精度或实车导航成功率。</li><li>优先复测左右轮和前后方向、五种口令、断连停车、同档速度与路线终点误差。</li><li>修复待办：网关fast未进入arm-fast，macro内stop语义、手持本地动作的取消与排队并发需要专项测试；核对figurine/toy_figurine目标ID。</li><li>后续建议：编码器/视觉定位反馈、动态障碍观测、持续校准；属于规划，不是现有模块。</li></ul><p>docs/design.md；docs/hardware.md；tools/voice_gateway.py；tools/run_car_route.py；voice_remote/voice_control.c</p></details></aside>
+</section></div></main>
+<nav class="toolbar" aria-label="演示控制"><button type="button" id="previous" aria-label="上一步">←</button><output id="page-counter" aria-live="polite"></output><button type="button" id="next" aria-label="下一步">→</button><button type="button" id="notes-toggle">备注 N</button><button type="button" id="overview-toggle">总览 G</button><button type="button" id="fullscreen-toggle">全屏 F</button><span>← / → / Space 分步</span></nav>
+<div id="progress" role="progressbar" aria-label="页面进度" aria-valuemin="1" aria-valuemax="11"><div id="progress-fill"></div></div>
+<aside id="notes-panel" aria-label="演讲者备注" hidden><button id="notes-close" type="button">关闭备注</button><h2 id="notes-title"></h2><div id="notes-content"></div></aside>
+<dialog id="overview" aria-label="缩略图总览"><header><h2>选择页面</h2><button type="button" id="overview-close">关闭 Esc</button></header><div id="overview-grid"></div></dialog>
+<p id="engine-status" class="sr-only" aria-live="polite"></p>
+</body></html>

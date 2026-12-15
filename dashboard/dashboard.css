@@ -41,16 +41,16 @@ h2 { font-size: 1rem; font-weight: 650; }
 .stop:hover:enabled { background: #69323f; }
 .stop > span { width: 9px; height: 9px; border-radius: 2px; background: currentColor; }
 
-.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); align-items: start; gap: 18px; max-width: 1536px; margin: auto; padding: 26px clamp(12px, 3vw, 42px) 34px; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); grid-template-areas: "scene sidebar" "operations operations"; align-items: start; gap: 18px; max-width: 1536px; margin: auto; padding: 26px clamp(12px, 3vw, 42px) 34px; }
 .panel { min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); box-shadow: 0 15px 34px #030a1340; }
-.scene { overflow: clip; }
+.scene { grid-area: scene; display: flex; flex-direction: column; align-self: stretch; overflow: clip; }
 .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 18px 20px; }
 .panel-heading p { margin-top: 3px; }
 .view-switch { display: flex; flex-shrink: 0; background: #0b1623; padding: 3px; border: 1px solid var(--line); border-radius: 8px; }
 .view-switch button, .zoom button { border: 0; border-radius: 5px; background: transparent; color: var(--muted); }
 .view-switch button { min-width: 50px; padding: 6px 10px; }
 .view-switch button[aria-pressed="true"] { background: #223e4a; color: var(--accent); }
-.viewport { position: relative; height: clamp(370px, 60vh, 680px); overflow: hidden; background: radial-gradient(ellipse at 48% 45%, #112a3d, #081321 78%); border-block: 1px solid var(--line); }
+.viewport { position: relative; flex: 1 0 auto; height: clamp(370px, 60vh, 680px); overflow: hidden; background: radial-gradient(ellipse at 48% 45%, #112a3d, #081321 78%); border-block: 1px solid var(--line); }
 #cloud { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 #gs-viewer { position: absolute; inset: 0; overflow: hidden; }
 #gs-viewer > .sse-viewer { width: 100%; height: 100%; }
@@ -91,7 +91,8 @@ h2 { font-size: 1rem; font-weight: 650; }
 .legend .path-color { width: 13px; height: 2px; border-radius: 0; vertical-align: 3px; }
 .view-hint { margin-left: auto; }
 
-.sidebar { display: grid; gap: 14px; }
+.sidebar { grid-area: sidebar; display: grid; align-self: stretch; gap: 14px; }
+.navigation-controls { grid-area: operations; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .side-panel { padding: 16px; }
 .side-panel h2 { margin-bottom: 12px; }
 .reconstruction-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -144,8 +145,9 @@ h2 { font-size: 1rem; font-weight: 650; }
 #stop-feedback, #gateway-error { margin-top: 7px; }
 
 @media (max-width: 850px) {
-  .workspace { grid-template-columns: minmax(0, 1fr); padding-top: 14px; }
+  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "scene" "sidebar" "operations"; padding-top: 14px; }
   .sidebar { grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+  .navigation-controls { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .viewport { height: clamp(300px, 53vh, 540px); }
 }
 @media (max-width: 490px) {
