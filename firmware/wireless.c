@@ -15,9 +15,12 @@
 #endif
 
 extern int CarSetWheels(int left, int right, int fast);
+extern int CarTimedStart(int left, int right, unsigned ms);
+extern int CarTimedProgress(void);
 extern void CarWifiStop(void);
 static int fastMode;
 static unsigned owner, serialNo, lastSeq, refreshed;
+static bool timedSession, segmentDone;
 
 #define VOICE_STOP_ID 24u
 #define VOICE_TASK_TTL_SECONDS 2u
@@ -66,10 +69,14 @@ static int write_all(int fd, const void *data, unsigned len)
 
 static void reply(int fd,const char *status,const char *type,const void *body,unsigned size)
 {
-    char head[224];
+    char head[320];
     int n=snprintf(head,sizeof(head),"HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         status,type,size);
-    if(n>0 && (unsigned)n<sizeof(head) && !write_all(fd,head,(unsigned)n)) write_all(fd,body,size);
+    if(n<=0 || (unsigned)n>=sizeof(head)) return;
+    if(size<=sizeof(head)-(unsigned)n) {
+        memcpy(head+n,body,size);
+        write_all(fd,head,(unsigned)n+size);
+    } else if(!write_all(fd,head,(unsigned)n)) write_all(fd,body,size);
 }
 
 static void expire_voice_tasks(uint32_t now)
@@ -83,22 +90,43 @@ static void expire_voice_tasks(uint32_t now)
 
 static void control(int fd,const char *cmd)
 {
-    unsigned now=osKernelGetTickCount(), token, seq;
+    unsigned now=osKernelGetTickCount(), token, seq, ms;
     int l,r,used=0,ok=1;
     char result[96]="{}";
     expire_voice_tasks(now);
-    if(owner && (unsigned)(now-refreshed)>=osKernelGetTickFreq()*6/10) {
+    /* Timed motion has its own independent 700 ms motor watchdog. Keep
+       the receipt available a little longer if the final reply was lost. */
+    unsigned ttl = timedSession ? osKernelGetTickFreq()*2 : osKernelGetTickFreq()*6/10;
+    if(owner && (unsigned)(now-refreshed)>=ttl) {
         owner=0; CarWifiStop();
     }
     if(!strcmp(cmd,"status")) {
-        snprintf(result,sizeof(result),"{\"version\":\"v12\",\"voice\":\"v13\",\"busy\":%s}",owner?"true":"false");
+        snprintf(result,sizeof(result),"{\"version\":\"v12\",\"voice\":\"v13\",\"timed\":1,\"busy\":%s}",owner?"true":"false");
     } else if(!strcmp(cmd,"stop")) {
         owner=0; CarWifiStop();
     } else if((!strcmp(cmd,"arm") || !strcmp(cmd,"arm-fast")) && !owner && !voice_has_stop()) {
         if(!++serialNo) ++serialNo;
         fastMode=!strcmp(cmd,"arm-fast"); owner=serialNo; lastSeq=0; refreshed=now;
-        snprintf(result,sizeof(result),"{\"session\":\"%u\"}",owner);
-    } else if(sscanf(cmd,"drive %9u %9u %3d %3d%n",&token,&seq,&l,&r,&used)==4 &&
+        timedSession=false; segmentDone=false;
+        snprintf(result,sizeof(result),"{\"session\":\"%u\",\"timed\":1}",owner);
+    } else if(owner && !fastMode && (!lastSeq || (timedSession && segmentDone)) &&
+              sscanf(cmd,"timed %9u %9u %3d %3d %5u%n",&token,&seq,&l,&r,&ms,&used)==5 &&
+              used && !cmd[used] && token==owner && seq==lastSeq+1 &&
+              !CarTimedStart(l,r,ms)) {
+        timedSession=true; segmentDone=false; lastSeq=seq; refreshed=now;
+        snprintf(result,sizeof(result),"{\"seq\":%u,\"state\":\"running\"}",seq);
+    } else if(owner && timedSession &&
+              sscanf(cmd,"progress %9u %9u%n",&token,&seq,&used)==2 &&
+              used && !cmd[used] && token==owner && seq==lastSeq) {
+        int state=CarTimedProgress();
+        if(state<0) {
+            owner=0; ok=0;
+            snprintf(result,sizeof(result),"{\"code\":\"segment_interrupted\"}");
+        } else {
+            refreshed=now; segmentDone=state==1;
+            snprintf(result,sizeof(result),"{\"seq\":%u,\"state\":\"%s\"}",seq,segmentDone?"done":"running");
+        }
+    } else if(!timedSession && sscanf(cmd,"drive %9u %9u %3d %3d%n",&token,&seq,&l,&r,&used)==4 &&
               used && !cmd[used] && owner && token==owner && seq>lastSeq &&
               l>=-30 && l<=30 && r>=-30 && r<=30 && !CarSetWheels(l,r,fastMode)) {
         lastSeq=seq; refreshed=now;
@@ -303,6 +331,7 @@ static void handle(int fd)
             }
             accept_voice_task(fd, id, event);
         } else {
+            if (memchr(body, '\0', length)) { reply(fd,"400 Bad Request","application/json","{}",2); return; }
             control(fd,body);
         }
     } else {

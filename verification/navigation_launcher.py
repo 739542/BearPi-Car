@@ -43,14 +43,15 @@ class Launcher(unittest.TestCase):
         self.assertIs(result, process)
         self.assertEqual(spawn.call_count, 1)
 
-    def test_default_command_uses_live_mode_without_connecting_car(self):
+    def test_default_command_polls_with_opt_in_voice_motion(self):
         root = Path(__file__).resolve().parents[1]
         command = self.module.backend_command(root, Path(sys.executable), 8876)
         self.assertEqual(command[0], sys.executable)
         self.assertEqual(command[command.index("--port") + 1], "8876")
         self.assertIn("--live", command)
-        self.assertIn("--watch-car", command)
-        self.assertNotIn("--poll-car", command)
+        self.assertIn("--poll-car", command)
+        self.assertIn("--scene-voice", command)
+        self.assertNotIn("--watch-car", command)
         self.assertNotIn("--car-serial-port", command)
         self.assertNotIn("--navigation-gs", command)  # no uncalibrated legacy route at boot
         self.assertTrue(Path(command[command.index("--scene") + 1]).is_file())

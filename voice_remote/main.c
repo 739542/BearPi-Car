@@ -181,6 +181,9 @@ static void VoiceTask(void *argument)
         } else {
             if (commandId != lastId) {
                 lastId = commandId;
+                if (commandId == 24) {
+                    VoiceLocalCancel();
+                }
                 printf("[VOICE] ID=%u\r\n", (unsigned int)commandId);
 #if VOICE_REPLY_AUDIO
                 /* The module only speaks when told; play its reply for this ID. */
@@ -191,10 +194,8 @@ static void VoiceTask(void *argument)
                 /* Basic actions are executed here; everything else goes to the PC.
                  * Stop is both executed (abort local pulse) and reported. */
                 bool local = VoiceLocalWants(commandId);
-                if (VoiceCommandObserve(commandId, !local)) {
-                    if (local || commandId == 24) {
-                        VoiceLocalDispatch(commandId);
-                    }
+                if (VoiceCommandObserve(commandId, !local) && local) {
+                    VoiceLocalDispatch(commandId);
                 }
             }
         }

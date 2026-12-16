@@ -10,6 +10,85 @@ from auto_scene_targets import associate_instances, automatic_scene
 
 
 class Associations(unittest.TestCase):
+    def test_roof_projection_requires_physical_connection_in_independent_views(self):
+        from auto_scene_targets import forward_attachment_points
+        from PIL import Image, ImageDraw
+        from types import SimpleNamespace as NS
+
+        xyz = {i: np.array(p, float) for i, p in enumerate(
+            [(0, 0, 8), (1, 1, 8), (-1, 1, 8), (0, 11, 8), (0, 11, 1), (4, 11, 8)])}
+        calibration = dict(vehicle=dict(shape="rectangle", width_cm=17, length_cm=17),
+                           geometry=dict(start=[0, 0, 0], front=[0, 1, 0], up=[0, 0, 1]),
+                           marker=dict(center=[0, 0, 10]), cm_per_scene_unit=1.)
+        camera = NS(focal_length_x=200, img_from_cam=lambda p: p*200 + [200, 200])
+        model = NS(images={}, cameras={0: camera})
+        images = {}
+        for i, x in enumerate((-6, 0, 6)):
+            origin = np.array([x, 0., -12.])
+            matrix = np.column_stack([np.eye(3), -origin])
+            track = NS(point3D_id=3, has_point3D=lambda: True)
+            model.images[i] = NS(name=i, camera_id=0, points2D=[track],
+                                 cam_from_world=NS(matrix=lambda m=matrix: m),
+                                 projection_center=lambda o=origin: o)
+            image = Image.new("RGB", (400, 400), "gray")
+            ImageDraw.Draw(image).line([(200-10*x, 310), (200-10*x, 265)], fill="white", width=6)
+            images[i] = image
+
+        def find(protected=()):
+            return forward_attachment_points(model, images, xyz, calibration, {0, 1, 2}, set(protected))
+
+        self.assertEqual(find(), {3})
+        self.assertFalse(find({3}))
+        model.images[2].projection_center = model.images[1].projection_center
+        self.assertFalse(find())
+        model.images[2].projection_center = lambda: np.array([6., 0., -12.])
+        # A bright dot on the projected tip does not connect it to the car.
+        ImageDraw.Draw(images[2]).rectangle((130, 260, 150, 300), fill="gray")
+        self.assertFalse(find())
+
+    def test_car_contour_needs_observations_and_independent_projections(self):
+        from auto_scene_targets import chassis_edge_points
+        from PIL import Image
+        from types import SimpleNamespace as NS
+        import tempfile
+
+        # The track is one cm outside the known surface, separated vertically.
+        # Two views see the boundary, two other angles see the body behind it.
+        xyz = {i: np.array(p, float) for i, p in enumerate(
+            [(0, 0, 1), (7, 5, 6), (8, 6, 4), (9, 6, 2), (13, 6, 2)])}
+        cal = dict(geometry=dict(start=[0,0,0], front=[0,1,0], up=[0,0,1]),
+                   cm_per_scene_unit=1., vehicle=dict(shape='rectangle', width_cm=17., length_cm=17.))
+        own = {0,1,2}
+        with tempfile.TemporaryDirectory() as folder:
+            for scale in (1, 2):
+                camera = NS(width=256*scale, height=256*scale, focal_length_x=400*scale,
+                            img_from_cam=lambda p: (np.array(p)*400 + 128)*scale)
+                views, detections = {}, []
+                for i, offset in enumerate((0., 4., -5., -1., 8.)):
+                    matrix = np.column_stack([np.eye(3), [0, -offset, 38.]])
+                    view = NS(name=str(i), camera_id=1, points2D=[],
+                              cam_from_world=NS(matrix=lambda m=matrix: m),
+                              projection_center=lambda m=matrix: -m[:,3])
+                    if i in (0, 1, 4):
+                        view.points2D = [NS(point3D_id=3, has_point3D=lambda: True,
+                                            xy=camera.img_from_cam(np.array([9, 6-offset])/40))]
+                    views[i] = view
+                    path = Path(folder)/f"{i}.png"
+                    mask = np.zeros((camera.height, camera.width), dtype=np.uint8)
+                    # Last view contradicts the edge, while the anchor is still visible.
+                    mask[:, :[218, 218, 240, 240, 210][i]*scale] = 255
+                    Image.fromarray(mask).save(path)
+                    detections.append(dict(view=str(i), marker_in_box=True, point_ids=own, mask_path=path))
+                def recover(n=4, excluded=None):
+                    return chassis_edge_points(NS(images=views, cameras={1:camera}), xyz, cal,
+                                               detections[:n], own, excluded or set())
+                self.assertEqual(recover(), {3})
+                self.assertFalse(recover(3))
+                self.assertFalse(recover(5))
+                self.assertFalse(recover(excluded={3}))
+                views[1].projection_center = views[0].projection_center
+                self.assertFalse(recover())
+
     def test_one_view_car_label_can_match_verified_chassis_geometry(self):
         from auto_scene_targets import confirmed_car_points
         xyz={0:np.array([8.7,2,2]),1:np.array([8.6,6,2]),2:np.array([12.,0,2])}
@@ -87,6 +166,25 @@ class Associations(unittest.TestCase):
         self.assertTrue({0,1,2}<=own)
         self.assertNotIn(3,own)
 
+    def test_chassis_with_marker_hole_requires_independent_support_and_preserves_objects(self):
+        from auto_scene_targets import confirmed_car_points
+        cal = dict(geometry=dict(start=[0,0,0], front=[0,1,0], up=[0,0,1]), cm_per_scene_unit=1.,
+                   vehicle=dict(shape='rectangle', width_cm=17., length_cm=17.))
+        xyz = {i: np.array([x, y, z], float) for i, (x, y, z) in enumerate(
+            (x, y, z) for x in (-9, 0, 9) for y in (-8, 0, 8) for z in (1, 5))}
+        known = set(xyz)
+        xyz.update({20: np.array([-8.8, 4, 3]), 21: np.array([-9.5, 4, 3])})
+        marked = [dict(view=v, point_ids=known, car_part=True, label="book") for v in ("a", "b")]
+        shell = dict(view="c", label="cup", point_ids=known | {20, 21}, marker_in_box=True)
+        def classify(views, protected=()):
+            return confirmed_car_points(protected, [shell], xyz, cal, car_detections=views)
+        self.assertNotIn(20, classify(marked[:1]))
+        self.assertIn(20, classify(marked))
+        self.assertNotIn(21, classify(marked))
+        self.assertNotIn(20, classify(marked, [dict(label="cup", point_ids={20})]))
+        shell["marker_in_box"] = False
+        self.assertNotIn(20, classify(marked))
+
     def test_table_calibration_keeps_wide_support_around_dense_feature_cluster(self):
         import tempfile
         from types import SimpleNamespace
@@ -117,8 +215,14 @@ class Associations(unittest.TestCase):
                     patch("auto_scene_targets.triangulate_marker", return_value=(corners, [])), \
                     patch("auto_scene_targets.marker_projections", return_value={}), \
                     patch("auto_scene_targets.floor_projector", return_value=lambda p: np.ones(len(p), bool)), \
-                    patch("auto_navigation_geometry.build_navigation_grid", return_value={}):
+                    patch("auto_navigation_geometry.build_navigation_grid", return_value={}) as build_grid:
                 scene = automatic_scene(folder, model, {})
+                points[0].xyz = np.array([0., 0., 1.])
+                points[1].xyz = np.array([0., 0., -1.])
+                refit = automatic_scene(folder, model, {})
+                self.assertEqual(refit["diagnostics"]["table_confirmed_points"], 20)
+                self.assertEqual(len(build_grid.call_args.args[1]), 20)
+                self.assertEqual(sorted(build_grid.call_args.args[2][:, 2]), [-1., 1.])
         self.assertEqual(scene["calibration"]["state"], "ready", scene["calibration"])
         self.assertEqual(scene["diagnostics"]["table_confirmed_points"], 22)
 

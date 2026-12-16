@@ -42,7 +42,10 @@
             </g>
             <g id="gs-route-overlay" hidden>
               <line id="gs-heading"/>
+              <line id="gs-axle-guide"/>
               <polyline id="gs-path" fill="none"/>
+              <line id="gs-bumper-guide"/>
+              <circle id="gs-center-stop" r="4"/>
               <circle id="gs-start" r="4"/>
               <circle id="gs-end" r="6"/>
               <text id="gs-end-label">计划停车点</text>
@@ -68,7 +71,16 @@
     </section>
     <aside class="sidebar" aria-label="导航任务">
       <section class="panel side-panel" aria-labelledby="reconstruction-heading">
-        <h2 id="reconstruction-heading">场景重建</h2>
+        <div class="reconstruction-heading">
+          <h2 id="reconstruction-heading">场景重建</h2>
+          <button id="clear-scene" class="clear-scene" type="button" disabled
+                  title="清空当前展示，保留照片、重建文件和标定">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m3 14 10-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-9 9H8l-5-5a1.5 1.5 0 0 1 0-2ZM8 9l9 9M12 21h10"/>
+            </svg>清除场景
+          </button>
+        </div>
         <input id="photo-folder" type="file" accept=".jpg,.jpeg,.png" webkitdirectory multiple hidden>
         <div class="reconstruction-actions">
           <button id="pick-photos" class="secondary-button" type="button">选择照片文件夹</button>
@@ -103,6 +115,10 @@
       </section>
       <section class="panel side-panel">
         <h2>场景目标</h2>
+        <div id="voice-panel" hidden>
+          <button id="voice-toggle" class="secondary-button" type="button" aria-pressed="false">开启语音控制</button>
+          <p id="voice-feedback" class="muted reconstruction-info" role="status"></p>
+        </div>
         <form id="target-search" class="target-search" hidden>
           <label for="target-keyword">目标关键词</label>
           <div class="reconstruction-actions">
@@ -164,9 +180,10 @@
         </div>
         <div id="navigation-position" class="reconstruction-info" hidden>
           <p id="navigation-source" class="muted"></p>
+          <p id="contact-reminder" class="muted" hidden>继续前请复原物品。小车还在杯边可选下一站或回到起点。若已手动摆回小车，请重置起点。</p>
           <button id="navigation-home" class="secondary-button" type="button" disabled>回到起点</button>
           <p id="home-availability" class="muted reconstruction-info" role="status"></p>
-          <button id="navigation-reset" class="secondary-button" type="button">重置起点</button>
+          <button id="navigation-reset" class="secondary-button" type="button">重置起点（不移动车辆）</button>
           <p id="navigation-message" class="muted reconstruction-info" role="status" hidden></p>
         </div>
       </section>

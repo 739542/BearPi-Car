@@ -7,6 +7,45 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 
 
 class OfflineSetup(unittest.TestCase):
+    def test_turn_curve_and_level_change(self):
+        from runtime_setup import RuntimeSetup
+        from run_car_route import timed_actions
+        import json
+        curves = dict(left=[5,15,30,60], right=[5,15,30,60])
+        for angle, expected in [(5,.1),(-15,.2),(30,.3),(-60,.5),(-21.747,.24498),(34.7832,.331888)]:
+            steps = timed_actions(angle,25,20,10,100,curves=curves)
+            self.assertAlmostEqual(steps[0][3], expected)
+            self.assertEqual(steps[1][3], 2.5)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/'profile.json'
+            path.write_text(json.dumps(dict(wheel_level=20,turn_samples_deg=curves)),encoding='utf8')
+            store = RuntimeSetup(path)
+            self.assertEqual(store.save_measurements(20,dict(forward=10))['turn_samples_deg'],curves)
+            self.assertNotIn('turn_samples_deg',store.save_measurements(15,dict(forward=7)))
+
+    def test_usb_turn_duration_is_bounded_and_does_not_change_calibration(self):
+        from voice_gateway import VoiceGateway
+        g = VoiceGateway(None, 0, 0, 20, None, post=lambda _: {})
+        self.addCleanup(g.close)
+        g.report_car_connection('online')
+        request = dict(action='right', wheel_level=20, duration_ms=100)
+        with patch('voice_gateway.execute') as execute:
+            self.assertEqual(g.test_motion(request)[0], 422)
+            g.report_car_connection('usb')
+            for ms in (0, -1, 400, 501, True, 100., None):
+                self.assertEqual(g.test_motion(dict(request, duration_ms=ms))[0], 422)
+            self.assertEqual(g.test_motion(dict(request, action='forward'))[0], 422)
+            execute.assert_not_called()
+            for ms in (100, 200, 300, 500):
+                code, body = g.test_motion(dict(request, duration_ms=ms))
+                self.assertEqual((code, body['seconds']), (202, ms / 1000))
+                with g.lock:
+                    worker = g.worker
+                if worker:
+                    worker.join(1)
+                self.assertEqual(execute.call_args.args[0], [('right', 20, -20, ms / 1000)])
+            self.assertEqual(g.calibration_status()['pulses']['right'], .3)
+
     def test_http_setup_and_departure_work_without_external_network(self):
         import json
         from http.server import ThreadingHTTPServer

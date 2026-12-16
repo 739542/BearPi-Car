@@ -22,6 +22,14 @@ class RuntimeSetup:
             value=data.get(key)
             if value is not None and (type(value) not in (int,float) or not math.isfinite(value) or value<=0):
                 raise ValueError('本机标定文件包含无效速度')
+        curves = data.get('turn_samples_deg', {})
+        if not isinstance(curves, dict):
+            raise ValueError('转向标定格式错误')
+        for side, points in curves.items():
+            if (side not in ('left','right') or not isinstance(points,list) or len(points) != 4
+                    or any(type(v) not in (int,float) or not 0 < v <= 180 for v in points)
+                    or any(a >= b for a,b in zip(points,points[1:]))):
+                raise ValueError('转向标定需要四个严格递增的角度')
         return data
 
     def read(self):
@@ -49,9 +57,12 @@ class RuntimeSetup:
             try:data=self._read()
             except ValueError:data={}
             if data.get('wheel_level')!=level:
+                data.pop('turn_samples_deg',None)
                 data.update({key:None for key in RATE_KEYS.values()});data['measurements']={}
             data.update(version=1,wheel_level=level)
             for action,value in chosen.items():
+                if value != data.get('measurements',{}).get(action):
+                    data.get('turn_samples_deg',{}).pop(action,None)
                 data[RATE_KEYS[action]]=value/PULSE_SECONDS[action]
                 data.setdefault('measurements',{})[action]=value
             return self._write(data)

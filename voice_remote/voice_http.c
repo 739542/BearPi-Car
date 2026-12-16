@@ -9,7 +9,7 @@
 
 /* One deadline covers connect, send and receipt of the HTTP status line. */
 #define REQUEST_MS 180u
-#define REPLY_BYTES 192u
+#define REPLY_BYTES 320u
 
 static bool WaitSocket(int fd, bool writing, uint32_t started)
 {
@@ -135,7 +135,7 @@ static int ReceiveResponse(int fd, char *reply, size_t cap, uint32_t started)
         }
     }
 
-    if (body == NULL) {
+    if (body == NULL || received - (size_t)(body - data) < (size_t)expected) {
         return -1;
     }
     if (reply != NULL && cap > 0) {

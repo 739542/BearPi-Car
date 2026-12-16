@@ -41,6 +41,18 @@ class LiveStartup(unittest.TestCase):
         self.assertEqual(g.status()['car_connection'],'disconnected')
         self.assertEqual(g.navigation_rates,(None,None,None))
 
+    def test_restart_after_interrupted_run_does_not_assume_home(self):
+        from verification.test_contact_navigation import ContactNavigation
+        saved = dict(active_scene_id="a"*32, wheel_level=20, forward_cm_per_sec=14.,
+                     left_deg_per_sec=200., right_deg_per_sec=200.)
+        g, _ = self.start(["--unconfirmed-pose"], saved, ContactNavigation().contact_scene())
+        self.assertEqual(g.navigation.source, "unknown")
+        self.assertIsNone(g.navigation.plan("cup"))
+        # start() returns after the mock server has already closed. Exercise
+        # the navigation model here, not a new HTTP request on a closed gateway.
+        g.navigation.edit_pose("start")
+        self.assertIsNotNone(g.navigation.plan("cup"))
+
     def test_explicit_preview_remains_available_for_software_verification(self):
         g,count=self.start(['--preview'])
         self.assertEqual(count,0)

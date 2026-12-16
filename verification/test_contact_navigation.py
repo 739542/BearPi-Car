@@ -32,6 +32,41 @@ class ContactNavigation(unittest.TestCase):
             grid=self.grid();grid[layer][40][35]=value
             self.assertIsNone(self.plan(grid))
 
+    def test_side_pass_and_missing_target_are_not_contact(self):
+        from contact_navigation import plan_contact_route
+        grid = self.grid()
+        cells = [[r,c] for r in range(39,42) for c in range(29,32)]
+        # A free straight line to the right of the cup used to count as a hit.
+        self.assertIsNone(plan_contact_route(grid, [42,15,0], [42,16,0],
+                          [42,28.5,0], [30,40,1], cells))
+        self.assertIsNone(plan_contact_route(grid, [30,15,0], [30,16,0],
+                          [30,28.5,0], [30,40,1], []))
+
+    def test_current_position_changes_contact_face_and_ignores_old_approach(self):
+        from contact_navigation import plan_next_contact
+        grid = self.grid()
+        target = self.contact_scene()["targets"][0]
+        target["contact_plan"]["approach_stop"] = [42,28.5,0]
+        for start, front, axis, edge in [([30,15,0],[30,16,0],1,39),
+                                        ([12,40,0],[13,40,0],0,29)]:
+            route = plan_next_contact(grid, dict(start=start, front=front), target)
+            self.assertIsNotNone(route)
+            self.assertEqual(route["geometry"]["start"], start)
+            self.assertAlmostEqual(route["geometry"]["contact"][axis], edge)
+            self.assertAlmostEqual(route["geometry"]["stop"][axis], edge - 8.5 + 1.)
+            self.assertAlmostEqual(route["distance_cm"], edge - 8.5 + 1. - start[axis])
+
+    def test_gains_space_before_turning_if_rear_sweep_exceeds_grid(self):
+        from contact_navigation import plan_next_contact
+        grid = self.grid()
+        target = self.contact_scene()["targets"][0]
+        route = plan_next_contact(grid, dict(start=[46,11,0], front=[46,12,0]), target)
+        self.assertIsNotNone(route)
+        self.assertAlmostEqual(route["legs"][0]["turn_deg"], 0.)
+        self.assertGreater(route["legs"][1]["turn_deg"], 25.)
+        self.assertLessEqual(route["geometry"]["contact"][1], 40.)
+        self.assertGreaterEqual(route["geometry"]["contact"][0], 29.)
+
     def test_cell_shared_with_other_points_is_not_exempted(self):
         from contact_navigation import target_contact_cells
         grid=self.grid();grid['obstacle_cell_counts']=[[39,30,2],[40,30,1]]
@@ -62,11 +97,17 @@ class ContactNavigation(unittest.TestCase):
             self.assertEqual(len(actions),1)
             self.assertAlmostEqual(actions[0][3],1.65)
             self.assertEqual(sent,[])
-            self.assertTrue(g.navigation.scene_invalidated)
-            self.assertEqual(g.reset_navigation(g.scene_id)[0],409)
+            self.assertTrue(g.navigation.status()['after_contact'])
+            self.assertFalse(g.navigation.status()['needs_scene_refresh'])
+            self.assertEqual(g.reset_navigation('stale')[0],409)
+            self.assertEqual(g.reset_navigation(g.scene_id)[0],200)
+            self.assertEqual(g.navigation.source, 'start')
+            self.assertIsNotNone(g.navigation.plan('cup'))
+            self.assertIsNone(g.navigation.plan_home())
+            self.assertEqual(sent,[])
         finally:g.close()
 
-    def test_contact_preview_does_not_invalidate_unmoved_scene(self):
+    def test_contact_preview_can_rehearse_return_without_hardware(self):
         from voice_gateway import VoiceGateway
         g=VoiceGateway(None,0,0,20,None)
         try:
@@ -74,8 +115,13 @@ class ContactNavigation(unittest.TestCase):
             self.assertEqual(g.navigate('cup',str(g.navigation.revision),g.scene_id)[0],202)
             with g.lock:worker=g.worker
             if worker is not None:worker.join(2)
-            self.assertFalse(g.navigation.scene_invalidated)
+            self.assertEqual(g.navigation.source, 'cup')
+            self.assertTrue(g.navigation.status()['home_route'])
+            self.assertEqual(g.navigate('__home',str(g.navigation.revision),g.scene_id)[0],202)
+            with g.lock:worker=g.worker
+            if worker is not None:worker.join(2)
             self.assertEqual(g.navigation.source,'start')
+            self.assertIn('cup',g.navigation.status()['routes'])
         finally:g.close()
 
 

@@ -15,6 +15,80 @@ from scipy.ndimage import distance_transform_edt, maximum_filter
 
 MARKER_LENGTH_TOLERANCE = .15
 MIN_TABLE_SUPPORT_POINTS = 6
+MAX_TABLE_RESIDUAL_CM = .6
+MAX_TABLE_RMS_CM = .35
+
+
+class TablePlaneError(ValueError):
+    """The observed table cannot be modelled by a reliable plane."""
+
+
+def _fit_table_plane(floor, scale):
+    """Keep good full fits; recover a dominant plane even with high-leverage outliers."""
+    def fit(points):
+        center = points.mean(axis=0)
+        _, spread, axes = np.linalg.svd(points - center, full_matrices=False)
+        residuals = np.abs((points - center) @ axes[-1]) * scale
+        return center, spread, axes, residuals
+
+    def planar(errors):
+        return (np.sqrt(np.mean(errors ** 2)) <= MAX_TABLE_RMS_CM
+                and np.percentile(errors, 95) <= MAX_TABLE_RESIDUAL_CM)
+
+    full = fit(floor)
+    errors = full[-1]
+    if planar(errors):
+        return full, np.ones(len(floor), dtype=bool)
+
+    # Use perpendicular distance, not distance from the cluster center:
+    # far-away floor features may be essential for a stable baseline.
+    keep = errors <= MAX_TABLE_RESIDUAL_CM
+    count = int(keep.sum())
+    minimum = max(2 * MIN_TABLE_SUPPORT_POINTS, math.ceil(.85 * len(floor)))
+
+    def stable_refit(mask):
+        if not minimum <= mask.sum() < len(floor):
+            return None
+        refit = fit(floor[mask])
+        center, _, axes, retained = refit
+        # Require the same consensus after fitting. Never discard a point
+        # that the second fit would classify as part of the table.
+        updated = np.abs((floor - center) @ axes[-1]) * scale
+        if planar(retained) and np.array_equal(mask, updated <= MAX_TABLE_RESIDUAL_CM):
+            return refit, mask
+
+    result = stable_refit(keep)
+    if result is not None:
+        return result
+    # A single distant mismatch can tilt the full least-squares fit enough
+    # to reject most of the real floor. Seed other planes independently.
+    # Canonical ordering makes the bounded sample independent of track IDs.
+    if len(floor) > minimum:
+        order = np.lexsort(floor.T)
+        rng = np.random.default_rng(0)
+        seen = set()
+        fits = []
+        for _ in range(96):
+            a, b, c = floor[rng.choice(order, 3, replace=False)]
+            normal = np.cross(b-a, c-a)
+            norm = np.linalg.norm(normal)
+            if norm * scale**2 < 1e-6:
+                continue
+            mask = np.abs((floor-a) @ (normal/norm)) * scale <= MAX_TABLE_RESIDUAL_CM
+            key = mask.tobytes()
+            if key in seen:
+                continue
+            seen.add(key)
+            result = stable_refit(mask)
+            if result is not None:
+                fits.append(result)
+        if fits:
+            fits.sort(key=lambda pair: -int(pair[1].sum()))
+            if len(fits) == 1 or fits[0][1].sum() > fits[1][1].sum():
+                return fits[0]
+            raise TablePlaneError("多组桌面平面获得了相同数量的支持点，无法可靠区分。请补拍小车周围和沿途桌面。")
+    raise TablePlaneError(f"桌面拟合不稳定：{len(floor)} 个候选点中有 {len(floor)-count} 个偏离拟合平面超过 "
+                          f"{MAX_TABLE_RESIDUAL_CM:g} cm。请补拍不同角度的桌面及沿途区域。")
 
 
 def _points(value, name, minimum=0):
@@ -69,14 +143,11 @@ def calibrate_marker(corners, side_cm, floor_points, camera_centers, car_width_c
         raise ValueError("marker corners are not coplanar")
 
     floor = _points(floor_points, "table support points", MIN_TABLE_SUPPORT_POINTS)
-    centroid = floor.mean(axis=0)
-    _, spread, axes = np.linalg.svd(floor - centroid, full_matrices=False)
+    (centroid, spread, axes, residuals), keep = _fit_table_plane(floor, scale)
+    floor = floor[keep]
     if spread[1] / math.sqrt(len(floor)) * scale < side_cm / 2:
         raise ValueError("table points lack two-dimensional support-plane coverage")
     up = axes[-1]
-    residuals = np.abs((floor - centroid) @ up) * scale
-    if np.sqrt(np.mean(residuals ** 2)) > .35 or np.percentile(residuals, 95) > .6:
-        raise ValueError("table support points are not sufficiently planar")
     # Estimate the complete fit's uncertainty at the marker, accounting for
     # residual noise, support baselines and extrapolation. A 0.5mm noise floor
     # prevents perfectly fitted sparse points from claiming zero uncertainty.
@@ -101,7 +172,8 @@ def calibrate_marker(corners, side_cm, floor_points, camera_centers, car_width_c
         if normal@up<0:normal=-normal
         max_angle=max(max_angle,math.degrees(math.acos(float(np.clip(normal@up,-1,1)))))
         max_shift=max(max_shift,abs(float((center-origin)@normal)-reference_height)*scale)
-    plane_support={"method":"svd_full_fit_uncertainty_v2",
+    plane_support={"method":"svd_full_fit_uncertainty_v2" if keep.all() else "svd_consensus_refit_v1",
+                   "candidate_count":len(keep),"rejected_indices":np.flatnonzero(~keep).tolist(),
                    "point_count":len(floor),"minimum_points":MIN_TABLE_SUPPORT_POINTS,
                    "spread_cm":(spread/math.sqrt(len(floor))*scale).tolist(),
                    "rms_error_cm":float(np.sqrt(np.mean(residuals**2))),

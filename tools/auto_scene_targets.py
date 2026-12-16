@@ -536,8 +536,225 @@ def confirmed_car_points(instances, detections, xyz, calibration, car_detections
                     seeds.add(neighbor)
                     pending.append(neighbor)
     tree=cKDTree(np.asarray([xyz[pid] for pid in sorted(seeds)]))
-    return seeds|{pid for pid in xyz if pid not in protected and near_body(pid)
-                  and tree.query(xyz[pid])[0]*scale <= 1.}
+    confirmed = seeds | {pid for pid in xyz if pid not in protected and near_body(pid)
+                         and tree.query(xyz[pid])[0]*scale <= 1.}
+    # Some views segment the chassis around a hole containing the marker.
+    # Require independent marker views and strong track overlap, then only
+    # recover tracks inside the already observed chassis silhouette.
+    marked = [d for d in (car_detections or detections) if d.get("car_part") and d.get("view")]
+    candidates = set()
+    for detection in detections:
+        if not detection.get("marker_in_box"):
+            continue
+        ids = set(detection["point_ids"])
+        shared = ids & confirmed
+        if len(shared) < 12 or len(shared) < .9 * len(ids):
+            continue
+        witnesses = {d["view"] for d in marked if d.get("view") != detection.get("view")
+                     and len(shared.intersection(d["point_ids"])) >= 3}
+        if len(witnesses) >= 2:
+            candidates.update(ids - confirmed - protected)
+    if candidates and len(seeds) >= 3:
+        from scipy.spatial import ConvexHull, QhullError
+        basis = np.array([right, forward, up]).T * scale
+        body = (np.array([xyz[i] for i in sorted(seeds)]) - start) @ basis
+        try:
+            planes = ConvexHull(body[:, :2]).equations
+        except QhullError:
+            return confirmed
+        bottom, top = body[:, 2].min(), body[:, 2].max()
+        for pid in candidates:
+            if near_body(pid):
+                p = (xyz[pid] - start) @ basis
+                if bottom <= p[2] <= top and np.all(planes[:, :2] @ p[:2] + planes[:, 2] <= 0):
+                    confirmed.add(pid)
+    return confirmed
+
+
+def _contour_vote(mask, pixel, radius):
+    """1 = interior, 0 = close to the silhouette, -1 = unsupported."""
+    if not math.isfinite(radius) or radius < 1:
+        return -1
+    x, y = np.rint(pixel).astype(int)
+    r = math.ceil(radius)
+    if x-r < 0 or y-r < 0 or y+r >= mask.shape[0] or x+r >= mask.shape[1]:
+        return -1
+    patch = mask[y-r:y+r+1, x-r:x+r+1]
+    dy, dx = np.ogrid[-r:r+1, -r:r+1]
+    disk = patch[dx*dx + dy*dy <= radius*radius]
+    return 1 if disk.all() else (0 if disk.any() else -1)
+
+
+def chassis_edge_points(model, xyz, calibration, detections, own, excluded):
+    """Recover missed edges using actual track observations AND other silhouettes.
+
+    A projection into the car can also mean occlusion. Require independent
+    observed boundary views as well as interior projections from other views.
+    Only unassigned tracks near the original body qualify, without flood fill.
+    """
+    from PIL import Image
+    from scipy.spatial import cKDTree
+    vehicle = calibration["vehicle"]
+    if vehicle["shape"] != "rectangle" or len(own) < 3:
+        return set()
+    start, front, up = [np.asarray(calibration["geometry"][k]) for k in ("start", "front", "up")]
+    forward = (front-start) / np.linalg.norm(front-start)
+    basis = np.array([np.cross(forward, up), forward, up]).T * calibration["cm_per_scene_unit"]
+    anchors = sorted(own)
+    body = (np.array([xyz[i] for i in anchors]) - start) @ basis
+    tree = cKDTree(body[:, :2])
+    # Limit the search to the observed height range and a local neighbourhood
+    # in the table plane. The silhouette check below is in camera pixels.
+    lower, upper = max(.5, body[:, 2].min()), body[:, 2].max()
+    radius_cm = min(vehicle["width_cm"], vehicle["length_cm"]) * .1
+    candidates = {}
+    for pid in xyz.keys() - own - excluded:
+        p = (xyz[pid] - start) @ basis
+        if (np.isfinite(p).all() and lower <= p[2] <= upper
+                and np.linalg.norm(p[:2]) <= max(vehicle["width_cm"], vehicle["length_cm"])):
+            distance, index = tree.query(p[:2])
+            if distance <= radius_cm:
+                candidates[pid] = anchors[index]
+    if not candidates:
+        return set()
+
+    masks = defaultdict(list)
+    for det in detections:
+        ids = det["point_ids"]
+        if (det.get("marker_in_box") and det.get("mask_path") and len(ids) >= 3
+                and len(ids & own) >= .9 * len(ids)):
+            masks[det["view"]].append(det["mask_path"])
+    if len(masks) < 4:
+        return set()
+    edges, interiors, conflicts = defaultdict(list), defaultdict(list), set()
+    for view in model.images.values():
+        if view.name not in masks:
+            continue
+        camera = model.cameras[view.camera_id]
+        observed = {int(p.point3D_id): p.xy for p in view.points2D
+                    if p.has_point3D() and int(p.point3D_id) in candidates}
+        combined = np.zeros((camera.height, camera.width), dtype=bool)
+        for path in masks[view.name]:
+            try:
+                with Image.open(path) as image:
+                    if image.size != (camera.width, camera.height):
+                        return set()
+                    combined |= np.asarray(image) > 0
+            except OSError:
+                return set()
+        matrix = pose_for(view).matrix()
+        # A mask of only the roof/marker has no say about the tracks.
+        # The nearest known body feature must also project into this mask.
+        covers = floor_projector(view, camera, combined)
+        visible = covers([xyz[anchor] for anchor in candidates.values()])
+        for pid, supported in zip(candidates, visible):
+            if not supported:
+                continue
+            local = matrix[:, :3] @ xyz[pid] + matrix[:, 3]
+            if local[2] <= 0:
+                continue
+            pixel = observed.get(pid)
+            if pixel is None:
+                pixel = camera.img_from_cam(local[:2] / local[2])
+            if pixel is None or not np.isfinite(pixel).all():
+                continue
+            # A 2.5 mm band (half a grid cell) scales with depth and resolution.
+            radius = .25 * camera.focal_length_x / (local[2] * calibration["cm_per_scene_unit"])
+            vote = _contour_vote(combined, pixel, radius)
+            ray = view.projection_center() - xyz[pid]
+            ray = ray / np.linalg.norm(ray)
+            if pid in observed:
+                if vote < 0:
+                    conflicts.add(pid)
+                elif vote == 0:
+                    edges[pid].append(ray)
+            elif vote > 0:
+                interiors[pid].append(ray)
+    # Duplicate photos and multiple labels in a single view are not new evidence.
+    from itertools import combinations
+    def independent(rays):
+        return any(a @ b < math.cos(math.radians(3)) for a, b in combinations(rays, 2))
+    return {pid for pid, rays in edges.items() if pid not in conflicts
+            and independent(rays) and independent(interiors[pid])}
+
+
+def _attachment_visible(image, camera, matrix, samples, scale):
+    """Look for a continuous narrow ridge from the tip back over the chassis."""
+    local = samples @ matrix[:, :3].T + matrix[:, 3]
+    if np.any(local[:, 2] <= 0):
+        return False
+    pixels = np.array([camera.img_from_cam(p[:2] / p[2]) for p in local], float).reshape(-1, 2)
+    if not np.isfinite(pixels).all():
+        return False
+    axis = pixels[-1] - pixels[0]
+    length = np.linalg.norm(axis)
+    pixels_per_cm = camera.focal_length_x / (local[:, 2].mean() * scale)
+    # Foreshortened views cannot establish physical continuity.
+    if length < max(12., .55 * pixels_per_cm * np.linalg.norm(samples[-1]-samples[0]) * scale):
+        return False
+    normal = np.array([-axis[1], axis[0]]) / length
+    offsets = np.array([-.75, -.08, 0., .08, .75]) * pixels_per_cm
+    xy = np.rint(pixels[:, None, :] + offsets[None, :, None] * normal).astype(int)
+    if np.any(xy < 0) or np.any(xy >= image.size):
+        return False
+    rgb = np.array([image.getpixel(tuple(p)) for p in xy.reshape(-1, 2)], float)
+    gray = rgb.reshape(len(samples), len(offsets), 3).mean(axis=2)
+    center = np.median(gray[:, 1:4], axis=1)
+    # Both sides must contrast in the same direction. An isolated dot or
+    # a single edge of the chassis is insufficient, even if seen many times.
+    sides = gray[:, [0, -1]]
+    for sign in (1, -1):
+        ridge = (sign * (center[:, None] - sides) >= 12).all(axis=1)
+        if ridge.mean() >= .8 and ridge[:4].sum() >= 3 and ridge[-4:].sum() >= 3:
+            return True
+    return False
+
+
+def forward_attachment_points(model, images, xyz, calibration, own, excluded):
+    """Identify a thin roof-mounted projection using independent camera views.
+
+    Sparse matching often reconstructs only the tip. Do not drop arbitrary
+    isolated obstacles or expand the chassis mask into unobserved space.
+    """
+    vehicle = calibration["vehicle"]
+    if vehicle["shape"] != "rectangle" or len(own) < 3 or len(images) < 3:
+        return set()
+    start, front, up = [np.asarray(calibration["geometry"][k]) for k in ("start", "front", "up")]
+    scale = calibration["cm_per_scene_unit"]
+    forward = (front-start) / np.linalg.norm(front-start)
+    basis = np.array([np.cross(forward, up), forward, up]).T * scale
+    roof = (np.asarray(calibration["marker"]["center"]) - start) @ up * scale
+    half = vehicle["length_cm"] / 2
+    if roof <= 0:
+        return set()
+    points = {}
+    for pid in xyz.keys() - own - excluded:
+        lateral, distance, height = (xyz[pid] - start) @ basis
+        if (abs(lateral) <= vehicle["width_cm"] * .08 and half < distance <= half * 1.65
+                and .55 * roof <= height <= 1.2 * roof):
+            # Probe a line ending inside the known body, not only its free tip.
+            depths = np.linspace(.2, distance - half + 1.5, 20)
+            points[pid] = xyz[pid] - depths[:, None] * forward / scale
+    if not points:
+        return set()
+    votes = defaultdict(list)
+    observed = Counter()
+    for view in model.images.values():
+        if view.name not in images:
+            continue
+        camera = model.cameras[view.camera_id]
+        matrix = pose_for(view).matrix()
+        tracks = {int(p.point3D_id) for p in view.points2D if p.has_point3D()}
+        for pid, samples in points.items():
+            if not _attachment_visible(images[view.name], camera, matrix, samples, scale):
+                continue
+            ray = view.projection_center() - xyz[pid]
+            ray /= np.linalg.norm(ray)
+            if all(ray @ other < math.cos(math.radians(5)) for other in votes[pid]):
+                votes[pid].append(ray)
+            if pid in tracks:
+                observed[pid] += 1
+    return {pid for pid, rays in votes.items() if len(rays) >= 3 and observed[pid] >= 1}
 
 
 def route_to_instance(calibration, grid, points, stand_off_cm=2.):
@@ -732,14 +949,19 @@ def automatic_scene(workspace, model, result, device="auto", marker_size_cm=5., 
                     floor_mask |= mask & ~object_union
                     continue
                 selected = mask_samples(mask, pixels)
-                car_part = mask_contains_car_marker(mask, projected_markers.get(view.name))
+                marker = projected_markers.get(view.name)
+                car_part = mask_contains_car_marker(mask, marker)
+                marker_in_box = False
+                if marker is not None:
+                    mx, my = np.mean(marker, axis=0)
+                    marker_in_box = bool(box[0] <= mx <= box[2] and box[1] <= my <= box[3])
                 if car_part:
                     excluded_parts.append({"view": view.name, "label": label, "score": score,
                                            "reason": "覆盖小车定位码，属于车体部件，不作为导航目标"})
                 detections.append({"view": view.name, "label": label, "score": score,
                                    "point_ids": {pid for pid, keep in zip(point_ids, selected) if keep},
                                    "color": dominant_color(image, mask), "car_part": car_part,
-                                   "mask_path": str(mask_path)})
+                                   "mask_path": str(mask_path), "marker_in_box": marker_in_box})
             if floor_mask.any():
                 selected = mask_samples(floor_mask, pixels)
                 support=table_support_mask(floor_mask,object_union,mode=table_support_mode)
@@ -761,7 +983,8 @@ def automatic_scene(workspace, model, result, device="auto", marker_size_cm=5., 
     # Keep all finite, multi-view, nonobject support; calibrate_marker checks
     # spatial coverage and plane residuals before any navigation is enabled.
     floor_ids = {pid for pid in floor_ids if np.isfinite(xyz[pid]).all()}
-    floor_points = np.asarray([xyz[pid] for pid in sorted(floor_ids)], dtype=float).reshape(-1, 3)
+    floor_order = sorted(floor_ids)
+    floor_points = np.asarray([xyz[pid] for pid in floor_order], dtype=float).reshape(-1, 3)
     scene["diagnostics"] = {"registered_points": len(xyz), "marker_views": len(marker_records),
                             "marker_detection": marker_diagnostics,
                             "marker_geometry": marker_geometry,
@@ -775,13 +998,24 @@ def automatic_scene(workspace, model, result, device="auto", marker_size_cm=5., 
         if marker_pose_error:
             raise ValueError(marker_pose_error)
         corners, errors = marker_corners, marker_errors
-        from auto_navigation_geometry import calibrate_marker, build_navigation_grid,MIN_TABLE_SUPPORT_POINTS
+        from auto_navigation_geometry import (calibrate_marker, build_navigation_grid,
+                                              MIN_TABLE_SUPPORT_POINTS, TablePlaneError)
         if len(floor_points) < MIN_TABLE_SUPPORT_POINTS:
             raise ValueError(f"桌面有效三维点不足：当前 {len(floor_points)} 个，需要至少 {MIN_TABLE_SUPPORT_POINTS} 个，再进行平面质量与稳定性检查。"
                              f"模型共有 {len(xyz)} 个点；{len(floor_records)} 张照片检出了桌面掩码。")
-        calibration = calibrate_marker(corners, marker_size_cm, floor_points,
-                                       np.asarray([view.projection_center() for view in model.images.values()]),
-                                       car_width_cm=car_width_cm,car_shape=car_shape,car_length_cm=car_length_cm)
+        try:
+            calibration = calibrate_marker(corners, marker_size_cm, floor_points,
+                                           np.asarray([view.projection_center() for view in model.images.values()]),
+                                           car_width_cm=car_width_cm,car_shape=car_shape,car_length_cm=car_length_cm)
+        except TablePlaneError:
+            scene["diagnostics"]["calibration_failure"] = "table_plane"
+            raise
+        # Rejected tracks must go back through obstacle height/footprint checks.
+        rejected = calibration["plane_support"]["rejected_indices"]
+        if rejected:
+            floor_ids.difference_update(floor_order[i] for i in rejected)
+            floor_points = np.delete(floor_points, rejected, axis=0)
+            scene["diagnostics"]["table_confirmed_points"] = len(floor_points)
         scene["calibration"] = {"state": "ready", **calibration,
                                 "reprojection_errors_px": errors, "marker_id": 0,
                                 "marker_geometry": marker_geometry,
@@ -790,10 +1024,17 @@ def automatic_scene(workspace, model, result, device="auto", marker_size_cm=5., 
         scene["diagnostics"]["table_support_quality"]=calibration["plane_support"]
         scene["geometry"] = {**calibration["geometry"], "target": calibration["geometry"]["start"],
                              "stop": calibration["geometry"]["start"]}
-        # Keep every nonfloor point, including car detections. The geometry
-        # planner removes only the known initial chassis disk, preventing a
-        # merged car/object mask from erasing a nearby real obstacle.
         own_ids=confirmed_car_points(instances,target_detections,xyz,calibration,car_detections=detections)
+        own_ids.difference_update(floor_order[i] for i in rejected)
+        # Never absorb an object track or rejected table evidence as a new edge.
+        edge_ids = chassis_edge_points(model, xyz, calibration, detections, own_ids,
+                                       object_ids | set(floor_votes))
+        own_ids.update(edge_ids)
+        attachment_ids = forward_attachment_points(model, images, xyz, calibration, own_ids,
+                                                    object_ids | set(floor_votes))
+        own_ids.update(attachment_ids)
+        scene["diagnostics"]["self_attachment_points"] = len(attachment_ids)
+        scene["diagnostics"]["self_edge_points"] = len(edge_ids)
         scene["diagnostics"]["self_surface_points"]=len(own_ids)
         obstacles = np.asarray([point for pid, point in xyz.items()
                                 if pid not in floor_ids and pid not in own_ids]).reshape(-1, 3)
@@ -835,21 +1076,23 @@ def automatic_scene(workspace, model, result, device="auto", marker_size_cm=5., 
             target["reachability"] = "unknown"
             target["unavailable_reason"] = "未获得足够的已观测桌面建立保守通路"
         if grid:
-            route = route_to_instance(calibration, grid, points)
-            if route and label=="cup" and cup_action=="contact":
-                from contact_navigation import target_contact_cells,plan_contact_route
+            approach_found = False
+            if label=="cup" and cup_action=="contact":
+                from contact_navigation import target_contact_cells, plan_next_contact
                 protected=set().union(*(set(other["point_ids"]) for other in instances if other is not instance))
                 ids=set().union(*(target_detections[i]["point_ids"] for i in instance["detection_indices"]))
                 ids-=protected|own_ids|floor_ids
                 cells=target_contact_cells(grid,np.asarray([xyz[pid] for pid in sorted(ids)]))
-                approach=route["geometry"]["stop"]
-                contact=plan_contact_route(grid,calibration["geometry"]["start"],calibration["geometry"]["front"],
-                                           approach,center,cells)
-                if contact:
+                spec = dict(target_cells=cells, gap_cm=2., overlap_cm=1.)
+                route = plan_next_contact(grid, calibration["geometry"], dict(target, contact_plan=spec))
+                if route:
                     target.update(task="contact",stand_off_cm=0.,contact_overlap_cm=1.,
-                                  contact_plan=dict(approach_stop=approach,target_cells=cells,gap_cm=2.,overlap_cm=1.,
-                                                    direction=contact["contact_direction"]))
-                route=contact
+                                  contact_plan=dict(spec, approach_stop=route["approach_stop"],
+                                                    direction=route["contact_direction"]))
+                else:
+                    approach_found = route_to_instance(calibration, grid, points) is not None
+            else:
+                route = route_to_instance(calibration, grid, points)
             if route:
                 target.update({key: route[key] for key in ("geometry", "turn_deg", "distance_cm", "waypoints", "legs")})
                 target["reachability"] = "reachable"
@@ -858,7 +1101,16 @@ def automatic_scene(workspace, model, result, device="auto", marker_size_cm=5., 
                     scene["geometry"] = route["geometry"]
             else:
                 target["reachability"] = "blocked"
-                target["unavailable_reason"] = "物体周边没有满足车身、障碍及未知区域净空的已观测通路"
+                checks = grid.get("diagnostics", {})
+                if checks.get("start_blocked_by_obstacle"):
+                    reason = "起点车身附近存在障碍点，请检查车身尺寸、定位码位置及紧贴小车的物品。"
+                elif checks.get("start_blocked_by_unknown"):
+                    reason = "起点周围的桌面未充分观测，请从不同角度补拍小车四周。"
+                elif approach_found:
+                    reason = "可接近杯子，但最后的接触动作未通过净空检查。杯子任务可改选“停在杯子旁”。"
+                else:
+                    reason = "未找到车身可安全转弯并靠近目标的通路，请核对沿途障碍和未拍全的桌面。"
+                target["unavailable_reason"] = reason
         outline, highlight = points, {"highlight_source": "sparse_features"}
         if label == "cup" and (workspace / "gaussians.ply").is_file():
             try:
@@ -868,6 +1120,8 @@ def automatic_scene(workspace, model, result, device="auto", marker_size_cm=5., 
             except (ValueError, OSError, RuntimeError) as exc:
                 highlight["highlight_warning"] = str(exc)
         target["gs_navigation"] = {**gs_navigation(target["geometry"], outline), **highlight}
+        if target.get("waypoints"):
+            target["gs_navigation"]["geometry"]["waypoints"] = (np.asarray(target["waypoints"]) * GS_ROTATION).tolist()
         target["status"] = target["reachability"]
         scene["targets"].append(target)
     state = "completed" if predictor is not None and not warnings and not unlocalized else "partial"

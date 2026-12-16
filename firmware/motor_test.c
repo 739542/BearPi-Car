@@ -9,7 +9,7 @@
 
 /* Fixed wiring: DIR1=IO10, PWM1=IO7, PWM2=IO8, DIR2=IO12.
  * AT+CAR=<0..6> on existing USB debug UART0; no competing UART reader.
- * No automatic motion. One accepted command runs at most 500 ms.
+ * No automatic motion. AT+CAR tests run at most 500 ms.
  */
 static osMutexId_t g_lock;
 static char g_request;
@@ -18,6 +18,15 @@ static int g_ready;
 static char g_drive;
 static int joy_l, joy_r;
 static unsigned int g_drive_tick;
+/* Protected by g_lock. Only the motor thread can report completion. */
+enum { IDLE, PENDING_START, MOVING_TIMED, TIMED_DONE };
+static int g_timed;
+static unsigned g_duration, g_started;
+
+static int DriveExpired(unsigned now)
+{
+    return (unsigned)(now - g_drive_tick) >= osKernelGetTickFreq() * 7 / 10;
+}
 
 static unsigned int Stop(void)
 {
@@ -99,11 +108,16 @@ static unsigned int Start(char cmd)
 }
 
 void CarWifiStart(void);
-int CarSetWheels(int l, int r, int fast)
+static int SetWheels(int l, int r, int fast, unsigned ms)
 {
     if (l < -30 || l > 30 || r < -30 || r > 30) return 1;
     osMutexAcquire(g_lock, osWaitForever);
-    if (!g_ready || g_busy || g_request) { osMutexRelease(g_lock); return 1; }
+    if (!g_ready || g_busy || g_request ||
+        ((l || r) && (g_timed == PENDING_START || g_timed == MOVING_TIMED)) || (ms && g_drive)) {
+        osMutexRelease(g_lock); return 1;
+    }
+    g_timed = ms ? PENDING_START : IDLE;
+    g_duration = (ms * osKernelGetTickFreq() + 999u) / 1000u;
     /* Keep the lower half of the joystick unchanged. Above that, increase
      * the outer wheel up to the selected ceiling and preserve the requested turning ratio. */
     int al = l < 0 ? -l : l;
@@ -119,9 +133,37 @@ int CarSetWheels(int l, int r, int fast)
     return 0;
 }
 
+int CarSetWheels(int l, int r, int fast)
+{
+    return SetWheels(l, r, fast, 0);
+}
+
+int CarTimedStart(int l, int r, unsigned ms)
+{
+    if (!ms || ms > 30000u || (!l && !r)) return 1;
+    return SetWheels(l, r, 0, ms);
+}
+
+/* A late heartbeat must never restart a stopped or expired segment. */
+int CarTimedProgress(void)
+{
+    osMutexAcquire(g_lock, osWaitForever);
+    unsigned now = osKernelGetTickCount();
+    int result = -1;
+    if (g_ready && g_timed == TIMED_DONE) result = 1;
+    else if (g_ready && (g_timed == PENDING_START || g_timed == MOVING_TIMED)
+             && !DriveExpired(now)) {
+        g_drive_tick = now;
+        result = 0;
+    }
+    osMutexRelease(g_lock);
+    return result;
+}
+
 void CarWifiStop(void)
 {
     osMutexAcquire(g_lock, osWaitForever);
+    g_timed = IDLE;
     g_drive = 0;
     g_request = 's';
     osMutexRelease(g_lock);
@@ -152,6 +194,7 @@ static hi_u32 CarCommand(hi_s32 argc, const hi_char **argv)
         return 1;
     }
     g_request = argv[0][0] == '0' ? 's' : argv[0][0];
+    g_timed = IDLE;
     if (argv[0][0] == '0') g_drive = 0;
     osMutexRelease(g_lock);
     hi_at_printf("OK\r\n");
@@ -164,9 +207,11 @@ static hi_u32 CarDrive(hi_s32 argc, const hi_char **argv)
     if (argc != 1 || argv == NULL || argv[0] == NULL || argv[0][0] == '\0' || argv[0][1] != '\0' ||
         !(argv[0][0] == '0' || (argv[0][0] >= '3' && argv[0][0] <= '9') || argv[0][0] == 'a')) return 1;
     osMutexAcquire(g_lock, osWaitForever);
-    if (!g_ready || (argv[0][0] != '0' && (g_busy || g_request != 0))) {
+    if (!g_ready || (argv[0][0] != '0' && (g_busy || g_request != 0 ||
+            g_timed == PENDING_START || g_timed == MOVING_TIMED))) {
         osMutexRelease(g_lock); return 1;
     }
+    g_timed = IDLE;
     g_drive = argv[0][0] == '0' ? 0 : argv[0][0];
     g_drive_tick = osKernelGetTickCount();
     if (argv[0][0] == '0') g_request = 's';
@@ -179,7 +224,7 @@ static hi_u32 CarInfo(hi_s32 argc, const hi_char **argv)
 {
     (void)argc;
     (void)argv;
-    hi_at_printf("[CAR] VERSION car-stage1-v12\r\n[CAR] WHEEL MAP left=M2 right=M1\r\n"
+    hi_at_printf("[CAR] VERSION car-stage1-v12 timed-v1\r\n[CAR] WHEEL MAP left=M2 right=M1\r\n"
                  "[CAR] MOTOR POLARITY invert=%d\r\nOK\r\n", CAR_INVERT_MOTORS);
     return 0;
 }
@@ -208,7 +253,7 @@ static void MotorTask(void *arg)
     osMutexAcquire(g_lock, osWaitForever);
     g_ready = 1;
     osMutexRelease(g_lock);
-    printf("\r\n[CAR] READY - STOPPED - car-stage1-v12\r\n");
+    printf("\r\n[CAR] READY - STOPPED - car-stage1-v12 timed-v1\r\n");
     printf("[CAR] WHEEL MAP left=M2 right=M1\r\n");
     printf("[CAR] MOTOR POLARITY invert=%d\r\n", CAR_INVERT_MOTORS);
     printf("[CAR] AT+CAR=n: 1=left 2=right 3=back 4=forward 5=left turn 6=right turn 0=stop\r\n");
@@ -262,10 +307,13 @@ static void MotorTask(void *arg)
             printf("[CAR] STOP\r\n");
         }
         osMutexAcquire(g_lock, osWaitForever);
-        if (g_drive && (unsigned int)(osKernelGetTickCount() - g_drive_tick) >=
-            osKernelGetTickFreq() * 7 / 10) {
+        unsigned now = osKernelGetTickCount();
+        int finished = g_timed == MOVING_TIMED && (unsigned)(now - g_started) >= g_duration;
+        if (g_drive && DriveExpired(now)) {
+            g_timed = IDLE;
             g_drive = 0;
-            printf("[CAR] WATCHDOG STOP\r\n");
+        } else if (finished) {
+            g_drive = 0;
         }
         char desired = g_drive;
         int analog = desired == 'j';
@@ -284,9 +332,16 @@ static void MotorTask(void *arg)
                 (unsigned int)(osKernelGetTickCount() - stopped_at) < osKernelGetTickFreq() / 10;
             if (desired && !waiting && error == 0) {
                 error = analog ? StartWheels(desired, l < 0 ? -l : l, r < 0 ? -r : r) : Start(desired);
-                if (error == 0) { active = desired; last_motion = desired; }
+                if (error == 0) {
+                    active = desired; last_motion = desired;
+                    if (g_timed == PENDING_START) {
+                        g_started = osKernelGetTickCount();
+                        g_timed = MOVING_TIMED;
+                    }
+                }
             }
-            if (error != 0) { g_ready = 0; g_drive = 0; Stop(); active = 0; }
+            if (error != 0) { g_ready = 0; g_drive = 0; g_timed = IDLE; Stop(); active = 0; }
+            else if (finished && g_timed == MOVING_TIMED && !active) g_timed = TIMED_DONE;
             active_l = active ? l : 0; active_r = active ? r : 0;
             if (!waiting || error != 0)
                 printf("[CAR] DRIVE STATE %c error=%u\r\n", active ? active : '0', error);

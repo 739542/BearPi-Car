@@ -39,6 +39,7 @@ class SceneNavigation:
         self.forward_rate = forward_rate
         self.left_rate = left_rate
         self.right_rate = right_rate
+        self.turn_curves = {}
         self.revision = 0
         self.source = "start"
         self.pose = None
@@ -73,7 +74,7 @@ class SceneNavigation:
         turn_rate = self.right_rate if turn < 0 else self.left_rate
         timed = None
         if (not distance or self.forward_rate) and (not turn or turn_rate):
-            timed = timed_actions(turn, distance, self.level, self.forward_rate, turn_rate)
+            timed = timed_actions(turn, distance, self.level, self.forward_rate, turn_rate, curves=self.turn_curves)
             if any(not math.isfinite(step[3]) for step in timed):
                 timed = None
         return {
@@ -106,7 +107,7 @@ class SceneNavigation:
         turn_rate = self.right_rate if turn < 0 else self.left_rate
         timed = None
         if (not distance or self.forward_rate) and (not turn or turn_rate):
-            timed = timed_actions(turn, distance, self.level, self.forward_rate, turn_rate)
+            timed = timed_actions(turn, distance, self.level, self.forward_rate, turn_rate, curves=self.turn_curves)
             if any(not math.isfinite(step[3]) for step in timed):
                 timed = None
         return {
@@ -156,7 +157,6 @@ class AutoSceneNavigation(SceneNavigation):
         self.initial_pose = scene["geometry"]
         self._status_cache = {}
         self._planning_lock = Lock()
-        self.scene_invalidated=False
         self.history = ()
 
     def edit_pose(self, source, pose=None):
@@ -166,13 +166,13 @@ class AutoSceneNavigation(SceneNavigation):
 
     def snapshot_state(self):
         # Immutable history replacement lets planning finish outside the stop lock.
-        return self.source, self.revision, self.pose, self.history, self.scene_invalidated
+        return self.source, self.revision, self.pose, self.history
 
     def plan_snapshot(self, target_id, state):
         snapshot = copy.copy(self)
         snapshot.source, snapshot.revision, snapshot.pose = state[:3]
         if len(state) > 3:
-            snapshot.history, snapshot.scene_invalidated = state[3:]
+            snapshot.history = state[3]
         if target_id == '__home':
             return snapshot.plan_home()
         return snapshot.plan(target_id)
@@ -197,7 +197,8 @@ class AutoSceneNavigation(SceneNavigation):
                       "home_unavailable_reason": ("已在拍摄时起点。" if source == 'start' else
                           "当前位置未确认，不能估算返程。" if source == 'unknown' else
                           "原路线返程未通过车身、障碍或未知区域检查。") if not home else "",
-                      "needs_scene_refresh":state[4] if len(state)>4 else self.scene_invalidated}
+                      "after_contact": bool(state[3] and state[3][-1].get("contact_target")),
+                      "needs_scene_refresh": False}
             self._status_cache.clear()
             self._status_cache[revision] = result
             return result
@@ -205,22 +206,33 @@ class AutoSceneNavigation(SceneNavigation):
     def plan(self, target_id):
         from auto_navigation_geometry import plan_grid_route
 
-        if self.scene_invalidated:
-            return None
         target = self.targets.get(target_id)
         if not target or self.source == "unknown" or target_id == self.source:
             return None
         current = self.pose[0] if self.pose else self.initial_pose
-        if target.get("task")=="contact":
-            from contact_navigation import plan_contact_route
-            spec=target["contact_plan"]
-            route=plan_contact_route(self.grid,current["start"],current["front"],spec["approach_stop"],
-                                     target["geometry"]["target"],spec["target_cells"],spec["gap_cm"],
-                                     spec["overlap_cm"],spec["direction"])
+        retreat = None
+        if self.history and self.history[-1].get("contact_target"):
+            from contact_navigation import contact_exit
+            exit_plan = contact_exit(self.grid, self.history[-1], current)
+            if not exit_plan:
+                return None
+            retreat, current = exit_plan
+        if target.get("task") == "contact":
+            from contact_navigation import plan_next_contact
+            route = plan_next_contact(self.grid, current, target)
         else:
             route = plan_grid_route(self.grid, current["start"], current["front"], target["geometry"]["stop"])
         if route is None:
             return None
+        if retreat:
+            route["departure_pose"] = current
+            route["retreat_cm"] = retreat["distance_cm"]
+            route["departure_index"] = len(retreat["waypoints"]) - 1
+            route["waypoints"] = retreat["waypoints"][:-1] + route["waypoints"]
+            route["legs"] = retreat["legs"] + route["legs"]
+            route["distance_cm"] += retreat["distance_cm"]
+            route["turn_deg"] = route["legs"][0]["turn_deg"]
+            route["geometry"].update(start=self.pose[0]["start"], front=self.pose[0]["front"])
         route["geometry"]["target"] = target["geometry"]["target"]
         route.pop("path", None)
         return self._prepare_route(route)
@@ -236,7 +248,7 @@ class AutoSceneNavigation(SceneNavigation):
             if (angle and not rate) or (distance and not self.forward_rate):
                 calibrated = False
             elif calibrated:
-                timed.extend(timed_actions(angle, distance, self.level, self.forward_rate, rate, backward))
+                timed.extend(timed_actions(angle, distance, self.level, self.forward_rate, rate, backward, self.turn_curves))
         if not preview:
             return None
         geometry = route["geometry"]
@@ -273,9 +285,24 @@ class AutoSceneNavigation(SceneNavigation):
         front = [value + length * axis / distance for value, axis in zip(final, delta)]
         local = {"start": final, "front": front}
         viewed = {key: [-p[0], -p[1], p[2]] for key, p in local.items()}
-        record = copy.deepcopy(route)
+        # Store the remaining path home. A completed withdrawal has already
+        # undone the previous contact: returning must not drive into that cup.
+        geometry = copy.deepcopy(route["geometry"])
+        if "departure_pose" in route:
+            departure = route["departure_pose"]
+            previous = self.history[-1]
+            prefix = previous["waypoints"][:-2] + [departure["start"]]
+            self.history = self.history[:-1]
+            if len(prefix) > 1:
+                shortened = dict(geometry=dict(previous["geometry"], stop=departure["start"]),
+                                 waypoints=prefix)
+                self.history += (copy.deepcopy(shortened),)
+            geometry.update(start=departure["start"], front=departure["front"])
+            path = path[route["departure_index"]:]
+        record = copy.deepcopy(dict(geometry=geometry, waypoints=path))
         if route.get('contact_target'):
+            record['contact_target'] = True
+            record['approach_stop'] = copy.deepcopy(route["approach_stop"])
             record['return_contact_cells'] = copy.deepcopy(self.targets[target_id]['contact_plan']['target_cells'])
-            self.scene_invalidated = True
         self.history = self.history + (record,)
         self.edit_pose(target_id, [local, viewed])

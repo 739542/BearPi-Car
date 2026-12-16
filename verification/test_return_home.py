@@ -15,6 +15,83 @@ from verification import test_contact_navigation
 
 
 class ReturnHome(unittest.TestCase):
+    def test_short_pivots_do_not_refresh_just_before_zero(self):
+        from run_car_route import execute, timed_actions
+
+        for degrees, latency in ((-21.746933, .10), (34.783206, .16), (-21.746933, .05)):
+            with self.subTest(degrees=degrees, latency=latency):
+                now, sent = [0.], []
+
+                class Clock:
+                    def is_set(self):
+                        return False
+
+                    def wait(self, seconds):
+                        now[0] += seconds
+
+                def post(body):
+                    sent.append((now[0], body))
+                    now[0] += latency
+                    return {"session": 1}
+
+                with patch("run_car_route.time.monotonic", side_effect=lambda: now[0]), \
+                        patch("run_car_route.time.perf_counter", side_effect=lambda: now[0]):
+                    execute(timed_actions(degrees, 25, 20, 14., 200.), post, Clock())
+                self.assertEqual(sent[1][1], "drive 1 1 " + ("20 -20" if degrees < 0 else "-20 20"))
+                self.assertEqual(sent[2][1], "drive 1 2 0 0")
+                self.assertAlmostEqual(sent[2][0] - sent[1][0], abs(degrees) / 200.)
+                self.assertTrue(all(body.endswith(" 20 20") for _, body in sent[3:-1]))
+                self.assertEqual(sent[-1][1], "stop")
+
+    def test_stop_ack_loss_recovers_without_replaying_drive(self):
+        from urllib.error import URLError
+        sent = []
+        def post(body):
+            sent.append(body)
+            if body == "arm":
+                return {"session": 4}
+            if body == "stop" and sent.count("stop") == 1:
+                raise URLError(TimeoutError("timed out"))
+            return {}
+
+        nav = self.two_cups()
+        g = VoiceGateway(None, 0, 0, 20, None, post=post, navigation=nav)
+        route = nav.plan("cup")
+        # Advance a deterministic clock past the final heartbeat, independent
+        # of Windows timer rounding. The lost reply must only repeat stop.
+        with patch("run_car_route.time.monotonic", side_effect=[0., 0., 0., .01, .011]):
+            g.run(None, Event(), route["preview"], [("forward",20,20,.01)], "cup", route)
+        self.assertEqual(sent, ["arm", "drive 4 1 20 20", "stop", "stop"])
+        self.assertEqual(g.state, "completed")
+        self.assertEqual(nav.source, "cup")
+        self.assertIsNotNone(nav.plan("other"))
+        self.assertIsNotNone(nav.plan_home())
+
+    def test_missing_motion_ack_or_all_stop_replies_cannot_fake_arrival(self):
+        for lose_drive, lose_stop in ((True, False), (False, True), (True, True)):
+            sent = []
+            def post(body):
+                sent.append(body)
+                if body == "arm":
+                    return {"session": 4}
+                if (lose_drive and body.startswith("drive ")) or (lose_stop and body == "stop"):
+                    raise TimeoutError("timed out")
+                return {}
+
+            nav = self.two_cups()
+            g = VoiceGateway(None, 0, 0, 20, None, post=post, navigation=nav)
+            route = nav.plan("cup")
+            with patch("run_car_route.time.monotonic", side_effect=[0., 0., 0., .01, .011]):
+                g.run(None, Event(), route["preview"], [("forward",20,20,.01)], "cup", route)
+            self.assertEqual(g.state, "error")
+            self.assertEqual(nav.source, "unknown")
+            self.assertEqual(sum(body.startswith("drive ") for body in sent), 1)
+            self.assertEqual(sent.count("stop"), 3 if lose_stop else 1)
+            if lose_drive:
+                self.assertIn("轮控", g.error)
+            if lose_stop:
+                self.assertIn("停车", g.error)
+
     def navigation(self, contact=True):
         scene = test_contact_navigation.ContactNavigation().contact_scene()
         scene['targets'][0]['web_ready'] = True
@@ -29,12 +106,13 @@ class ReturnHome(unittest.TestCase):
         nav.finish('cup', route)
         return route
 
-    def test_contact_preserves_estimated_pose_but_invalidates_object_routes(self):
+    def test_contact_preserves_pose_and_scene_but_not_duplicate_destination(self):
         nav = self.navigation()
         route = self.finish_target(nav)
         self.assertEqual(nav.source, 'cup')
         np.testing.assert_allclose(nav.pose[0]['start'], route['geometry']['stop'])
-        self.assertTrue(nav.scene_invalidated)
+        self.assertFalse(nav.status()['needs_scene_refresh'])
+        self.assertTrue(nav.status()['after_contact'])
         self.assertIsNone(nav.plan('cup'))
         status = nav.status()
         self.assertEqual(status['pose']['start'], nav.pose[0]['start'])
@@ -55,9 +133,51 @@ class ReturnHome(unittest.TestCase):
         nav.finish_home()
         self.assertEqual(nav.source, 'start')
         self.assertEqual(nav.pose[0]['front'], nav.initial_pose['front'])
-        self.assertTrue(nav.scene_invalidated)
-        self.assertIsNone(nav.plan('cup'))
+        self.assertFalse(nav.status()['after_contact'])
+        self.assertIsNotNone(nav.plan('cup'))
         self.assertIsNone(nav.plan_home())
+
+    def two_cups(self):
+        nav = self.navigation()
+        cells = [[r, c] for r in range(23, 26) for c in range(50, 53)]
+        for r, c in cells:
+            nav.grid['occupied'][r][c] = True
+        nav.targets['other'] = dict(id='other', task='contact', geometry=dict(target=[51,24,1]),
+            contact_plan=dict(approach_stop=[39.5,24,0], target_cells=cells, gap_cm=2.,
+                              overlap_cm=1., direction=[1,0,0]))
+        return nav
+
+    def test_two_contacts_then_home_skips_the_released_cup(self):
+        nav = self.two_cups()
+        first = self.finish_target(nav)
+        frozen = nav.snapshot_state()
+        second = nav.plan('other')
+        self.assertIsNotNone(second)
+        self.assertEqual(second['geometry']['start'], first['geometry']['stop'])
+        self.assertEqual(second['preview'][0][0], 'backward')
+        self.assertAlmostEqual(second['retreat_cm'], 7.)
+        self.assertAlmostEqual(second['timed'][0][3], .7)
+        self.assertTrue(second['contact_target'])
+        self.assertTrue(nav.grid['occupied'][39][30])
+        nav.finish('other', second)
+        home = nav.plan_home()
+        self.assertIsNotNone(home)
+        self.assertEqual(home['geometry']['start'], second['geometry']['stop'])
+        self.assertEqual(home['geometry']['stop'], nav.initial_pose['start'])
+        self.assertNotIn(first['geometry']['stop'], home['waypoints'])
+        self.assertEqual(nav.plan_snapshot(HOME_TARGET, frozen)['waypoints'][0], first['geometry']['stop'])
+        nav.finish_home()
+        self.assertIn('cup', nav.status()['routes'])
+        self.assertFalse(nav.history)
+
+    def test_exit_respects_unknown_and_non_target_obstacles(self):
+        for layer, value in [('occupied', True), ('observed', False)]:
+            nav = self.two_cups()
+            self.finish_target(nav)
+            nav.grid[layer][40][35] = value
+            self.assertIsNone(nav.plan('other'))
+            self.assertIsNone(nav.plan_home())
+            self.assertEqual(nav.source, 'cup')
 
     def test_unknown_or_fresh_start_has_no_return_route(self):
         nav = self.navigation()

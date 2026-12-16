@@ -86,7 +86,8 @@ def main():
         outbound = wait_status('/status', ('running','stopping'))
         assert outbound['state']=='completed', outbound
         assert outbound['navigation']['source']=='cup'
-        assert outbound['navigation']['needs_scene_refresh']
+        assert outbound['navigation']['after_contact']
+        assert not outbound['navigation']['needs_scene_refresh']
         home = outbound['navigation']['home_route']
         assert home and home['live_ready']
         assert home['geometry']['start']==outbound['navigation']['pose']['start']
@@ -98,8 +99,8 @@ def main():
         assert returned['navigation']['source']=='start'
         assert returned['navigation']['pose']['start']==initial['start']
         assert returned['navigation']['pose']['front']==initial['front']
-        assert returned['navigation']['needs_scene_refresh']
-        assert not returned['navigation']['routes']
+        assert not returned['navigation']['needs_scene_refresh']
+        assert 'cup' in returned['navigation']['routes']
         assert any(cmd.startswith('drive ') and cmd.endswith('-20 -20') for cmd in sent[start_index:])
         record = dict(job=job['id'],photos=len(photos),points=job['points'],
                       recognition_source=job['semantic_scene']['diagnostics']['recognition_source'],

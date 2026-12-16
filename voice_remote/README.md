@@ -1,6 +1,6 @@
 # 第二块 BearPi 的离线语音命令上报
 
-烧录目标为手持端 BearPi-HM Nano（Hi3861）。SEN0539（DF2301Q）离线识别口令，手持板约每 100 ms 通过 I²C 读取命令 ID。默认固件会自己执行前进/后退/左右转（向车端 `/control` 发指令），其余口令通过 Wi-Fi 上报给小车，由电脑按映射表决定导航或宏动作——所以**不接电脑也能做五个基本动作**。关闭 `VOICE_LOCAL_CONTROL` 则回到“全部交给电脑”的旧行为。
+烧录目标为手持端 BearPi-HM Nano（Hi3861）。SEN0539（DF2301Q）离线识别口令，手持板约每 100 ms 通过 I²C 读取命令 ID。本项目的手持板通过小车热点直控四个方向，车板需要支持 `timed-v1`。停车 ID 24 会中止本地动作并上报车板。目标 A、B 和返航经车板转交电脑。导航台的语音开关仅控制电脑是否取任务，关闭后手持板的基本驾驶仍然有效。
 
 短按手持板的 **F1** 可以通过 I²C 唤醒模块。等 ASR 灯亮起或唤醒提示播完，就能直接说“前进”之类的口令。长按 F1 只发送一次唤醒。
 
@@ -28,10 +28,10 @@ cp -n voice_remote/wifi_local.example.h voice_remote/wifi_local.h
 | `VOICE_WIFI_SSID`、`VOICE_WIFI_PASSWORD` | `BearPi-Car` 和小车当前热点口令 |
 | `VOICE_BACKEND_IP` | `192.168.4.1` |
 | `VOICE_BACKEND_PORT` | `80` |
-| `VOICE_LEFT_ID`、`VOICE_RIGHT_ID`、`VOICE_BLUE_CUP_ID` | 对应自学习口令的实测 ID（1–255，避开 22/23/24），非零值须不同；`0` 表示暂未启用 |
-| `VOICE_FORWARD_ALL` | `1`（默认）除 0 外全部上报，新词只改电脑映射表；`0` 回到只报六类 ID |
+| `VOICE_LEFT_ID`、`VOICE_RIGHT_ID`、`VOICE_BLUE_CUP_ID` | 对应自学习口令的实测 ID（本机左 5、右 6，保留 7/8/9 给导航，避开 22/23/24），非零值须不同；`0` 表示暂未启用 |
+| `VOICE_FORWARD_ALL` | `1`（默认）上报除 0 和本地动作外的 ID，导航需要保持开启 |
 | `VOICE_LOCAL_CONTROL` | `1`（默认）手持端直接执行基础动作；`0` 全部交给电脑 |
-| `VOICE_FORWARD_MS`、`VOICE_TURN_MS` | 本地前进/后退与原地转的时长，默认 500 / 300 ms |
+| `VOICE_FORWARD_MS`、`VOICE_TURN_MS` | 本地前进/后退与原地转的时长，本机和样例为 500 / 150 ms，未定义时为 500 / 300 ms |
 | `VOICE_LOCAL_LEVEL` | 本地动作轮速，默认 20（车端映射为 30% 占空比） |
 | `VOICE_VOLUME`、`VOICE_WAKE_SECONDS` | 模块音量 1–7（默认 7）与唤醒时长（默认 15 秒） |
 | `VOICE_REPLY_AUDIO` | `1`（默认）每识别到一条口令播放模块应答音；`0` 关闭 |
@@ -51,13 +51,13 @@ Content-Type: application/json
 {"command_id":24,"event_id":17}
 ```
 
-- 固定 ID 为前进 `22`、后退 `23`、停车 `24`。其余 ID 默认原样上报；`VOICE_FORWARD_ALL=0` 时恢复只报六类。
+- 固定 ID 为前进 `22`、后退 `23`、停车 `24`。本地控制的四个方向只发往 `/control`，不进入语音邮箱。
 - 第一次成功的 I²C 读数用作基线。同一个 ID 连续读到时只上报一次；成功读到 `0` 或其他 ID 后，可识别下一次相同口令。I²C 读取失败保留上一个成功 ID。
 - 停车优先：清空队列里等待上报的移动和导航口令。车端收到 `24` 后停车并释放轮控会话，电脑取到 `24` 后取消当前路线并发出 `stop`。
 - 事件号 `event_id` 每个事件递增，车端用它丢弃重试造成的重复；`GET /voice/status` 可查 `queue`、`polling`、`owner`。
 - 离线读到的事件、掉线时排队的事件、等待超过约 500 ms 的事件都会丢弃。HTTP 请求只尝试一次，失败日志带命令 ID 和失败阶段或 HTTP 状态码。
 
-电脑每约 100 ms 请求 `GET /tasks/next`，请求头为 `X-Car-Control: 1`。有任务时返回 `200` 和 JSON，空时返回 `204`。车端邮箱最多排 4 条、每条约 2 秒有效；待取停车优先，期间新移动指令会收到 `409`（`code` 为 `stop_pending`）。这条链路使用单个轮询进程。
+导航台开启语音后每约 150 ms（运动中约 350 ms）请求 `GET /tasks/next`，请求头为 `X-Car-Control: 1`。有任务时返回 `200` 和 JSON，空时返回 `204`。车端邮箱最多排 4 条、每条约 2 秒有效；待取停车优先，期间新移动指令会收到 `409`（`code` 为 `stop_pending`）。这条链路使用单个轮询进程。
 
 ## 声音反馈
 
@@ -67,49 +67,30 @@ Content-Type: application/json
 - 每识别到一条口令（0 和 1 除外），写 `0x03=该 ID`，播放模块内置的对应应答音；`VOICE_REPLY_AUDIO=0` 可关闭。
 - 若上电仍没有提示音，先检查 SPK2 扬声器接线和 `VOICE_VOLUME`，再看串口读回的音量；模块只认本地音频，不能播放任意文本。
 
-## 本地执行（不接电脑）
+## 手持板直接控制
 
-`VOICE_LOCAL_CONTROL=1` 时，手持端自己完成基础动作：向车端 `/control` 发 `arm` 取得会话，再以 100 ms 间隔发 `drive`，到时发 `stop`。这些口令不再上报，避免和电脑重复执行；`24` 仍会上报，让电脑取消正在跑的路线。
+| 口令 | ID | 左、右轮档位 | 车端计时 |
+| --- | --- | --- | --- |
+| 前进 | 22 | 20、20 | 500 ms |
+| 后退 | 23 | -20、-20 | 500 ms |
+| 左转 | 5 | -20、20 | 150 ms |
+| 右转 | 6 | 20、-20 | 150 ms |
 
-- 需要先连上小车热点；连不上时打印 `[LOCAL] arm refused` 或由上报链路丢弃。
-- 左右转需要配置 `VOICE_LEFT_ID`/`VOICE_RIGHT_ID`，时长由 `VOICE_TURN_MS` 决定；前进/后退由 `VOICE_FORWARD_MS` 决定。
-- 电脑上的映射表只负责扩展口令（导航、组合动作、急速、调速）；基础动作不会出现在电脑日志里，除非把 `VOICE_LOCAL_CONTROL` 设为 0。
-- 串口会打印 `[LOCAL] ID=22 wheels=(20,20) 500ms` 和 `[LOCAL] ID=22 stopped`，可用 `tools/voice_monitor.py` 观察。
+手持板向 `/control` 发送 `arm`，确认会话支持 `timed-v1` 后只发一次 `timed <会话> 1 <左轮> <右轮> <毫秒>`。车板从电机启动后计时，到点停车。手持板发送 `progress <会话> 1` 保持连接并查询完成状态，收到 `done` 后用 `stop` 释放会话。车板保留 700 ms 失联停车保护。
+
+- 运动请求丢失回执时只查进度，不重复下发移动。动作期间的新方向、500 ms 内同一方向的回声和断线时的待执行动作会被丢弃。
+- `arm HTTP=409` 表示未获得控制权，可能有导航任务或待处理的停车口令。手持板不会抢占当前任务。要中断请说“停车”或用导航台的停车按钮。
+- 目标 A、B 和返回起点分别上报 7、8、9。电脑连上热点后在导航台开启语音，等旧口令清理完再说话。
+- 手持板直控会改变小车实际位置，电脑没有收到这些移动。再开始导航前，请把车摆回拍摄起点和朝向并重置定位。
 
 ## 训练左右转并启用
 
-本节介绍兼容旧启动命令的短转方式。显式指定 --left-id、--right-id 后，电脑使用独立轮值和时长执行短转，优先于映射表中相同 ID 的配置。未指定这些参数时，按 tools/voice_map.json 处理，表内默认的 5/6 是需要标定的角度转向。
-
-左右转使用模块的自学习词，不预设为 `5`、`6`，也不使用内置“左转九十度”等词代替角度标定。请先核对映射表和实测 ID，再启用实车控制。
+本机已学习左转 5、右转 6。只更新 BearPi 固件无需重学。使用其他模块时，请先核对学习 ID，再修改本地配置。
 
 1. 训练时断开电机电池，保持语音板和模块供电。以 **115200、8N1** 查看手持板串口。现有固件会打印所有变化的 `[VOICE] ID=数字`，未启用的学习词也能观察。
 2. 短按 F1 唤醒模块，说“学习命令词”，按提示重复“左转”，通常需要三遍；下一条学习“右转”，同样按提示重复，最后说“退出学习”。如果已有“去蓝杯”等学习词，先登记需要保留的词；厂家说明新一轮学习前需清除旧学习词，因此需要把要保留的词一起重新学习，并重新核对全部 ID。详见[厂家学习与删除说明](https://wiki.dfrobot.com.cn/SKU_SEN0539_Gravity_Voice_Recognition_I2C_UART)。
 3. 重新唤醒，分别说“左转”“右转”，记录实际 `[VOICE] ID=...`。两个 ID 应在 **5–21** 内且互不相同，也不能与“去蓝杯”冲突。学习顺序不作为最终 ID 的依据。
-4. 把实测值填入 `voice_remote/wifi_local.h` 的 `VOICE_LEFT_ID`、`VOICE_RIGHT_ID`，按下文重新编译并烧录**手持板**。未启用的词保持 `0`。小车已运行带语音邮箱的 v12 固件时，这一步不需要重烧小车。
-5. 电脑加入小车热点，关闭另一个取任务进程及桌面驾驶台。先在仓库根目录启动预演。下面的变量必须填实测值：
-
-   ```powershell
-   $leftId = [int](Read-Host '左转实测 ID')
-   $rightId = [int](Read-Host '右转实测 ID')
-   python tools/voice_gateway.py --poll-car --left-id $leftId --right-id $rightId
-   ```
-
-   启动日志会列出两个 ID、轮值和时长。说左转应看到 `turn left`、`wheels=(-15,+15)`，右转为 `turn right`、`wheels=(+15,-15)`，末尾是 `motion state: previewed`。此时不会发电机控制指令。
-6. 退出预演进程，先架空车轮，再启动实车短转测试：
-
-   ```powershell
-   python tools/voice_gateway.py --poll-car --left-id $leftId --right-id $rightId --voice-turn-level 15 --voice-turn-seconds 0.3 --live
-   ```
-
-   每次口令只执行一次短转，约每 100 ms 续发，结束后发送 `stop`；运动中说“停车”会提前中止。确认架空方向后再落地测试。轮值 15 不保证底盘一定起转，若起转不足再逐步调整。使用 USB 控车时在同一命令追加 `--car-serial-port 实际COM口`；语音 ID 仍通过小车热点邮箱传入。
-
-| 后端参数 | 含义 |
-| --- | --- |
-| `--left-id`、`--right-id` | 与手持端相同的实测学习 ID；省略即不启用该方向 |
-| `--voice-turn-level` | 左右转独立轮值，1–30，默认 15；不改变前后行驶或导航档位 |
-| `--voice-turn-seconds` | 单次短转时长，默认 0.3 秒；实际角度需另行测量 |
-
-原有 `--blue-cup-id` 和路线参数可以保留，三个自学习 ID 须互不相同。手动转向后，实车导航位置会标为未确认，需摆回起点并重置后再执行场景导航。
+4. 把实测值填入 `voice_remote/wifi_local.h` 的 `VOICE_LEFT_ID`、`VOICE_RIGHT_ID`，按下文重新编译并烧录**手持板**。未启用的词保持 `0`。小车已运行 `timed-v1` 时无需重烧小车。
 
 离线回归测试不连接小车：`python -m unittest discover -s verification -p "voice*.py" -v`。
 
@@ -156,12 +137,11 @@ GN
 
 ## 烧录和联调
 
-1. 按[车端编译说明](../README.md#从源码编译)生成小车固件。两块板的 `Hi3861_wifiiot_app_allinone.bin` 同名，复制到 Windows 时保留各自的目录或分别重命名为 `car-mailbox.bin` 和 `handset.bin`。
-2. 先断开电机电池，再把车端固件烧进小车板，把手持端固件烧进第二块板。每次先核对 COM 口、关闭占用该口的串口工具。在 HiBurn 选择 **Auto burn → Connect** 后短按对应板的 **RESET**，下载波特率可沿用 921600。等写入结束后断开 HiBurn，以 **115200、8N1** 查看日志并复位对应板。车端应出现 `[CAR] VOICE MAILBOX READY`。
-3. 电脑加入 `BearPi-Car`。在仓库根目录用 Python 3.7 或更新版本运行 `python tools/voice_gateway.py --poll-car`。这是预演模式。手持板应打印 `[REMOTE] Connected to BearPi-Car; DHCP ready` 和 `http://192.168.4.1:80/voice/command`。轮询若一直返回 `404`，核对小车板是否烧进了带任务接口的固件。
-4. 短按 F1，等 ASR 灯亮或提示播完，说已登记的前进和停车口令。手持板应打印例如 `[VOICE] ID=22` 和 `[REMOTE] ID=22 reported HTTP=204`，电脑应打印 `[car poll] ID=22: accepted (202)` 以及前进预演。停车应看到 `ID=24`。待串口出现 `ID=0` 后，可以再说同一条口令，确认电脑收到新事件。
-5. 在模块上训练“去蓝杯”，说一次口令并查看 `[VOICE] ID=<数字>`。把实测值写进手持端 `VOICE_BLUE_CUP_ID`，重新编译、烧录手持板。电脑运行 `python tools/voice_gateway.py --poll-car --plan 路线文件.json --blue-cup-id 实测数字`，看到同一个 ID 和转向、前进预演。
-6. 确认预演后，先架空车轮，再用 `python tools/voice_gateway.py --poll-car --live` 联调基本前进、后退和停车。蓝杯路线实跑时，另加 `--plan`、`--blue-cup-id` 和对应路线动作需要的实测 `--forward-cm-per-sec`、`--turn-deg-per-sec`。用现有[标定脚本](../tools/run_car_route.py)测量，保持标定和运行时的 `--wheel-level` 一致。
+1. 这次只烧手持板。小车已运行 `timed-v1`。两块板的烧录文件同名，务必选择 `voice_remote/out/handset-timed-v1/Hi3861_wifiiot_app_allinone.bin`。
+2. 断开小车电机电池，关闭占用手持板串口的工具。HiBurn 选手持板 COM 口，勾选 Auto burn，点 Connect 后短按手持板 RESET。等待写入成功并断开 HiBurn。
+3. 用 115200、8N1 打开手持板串口并复位，确认出现 `[LOCAL] handset timed-v1 left=5 right=6 level=20 straight=500ms turn=150ms` 和 `[REMOTE] Connected to BearPi-Car; DHCP ready`。
+4. 保持车板供电，按 F1 后逐条测试。直控日志应显示 `[LOCAL] ID=5 timed-v1 wheels=(-20,20) 150ms` 和 `timed done`。确认方向时架空履带再接电机电池。实际角度会随电量和地面变化。
+5. 完成直控测试后先恢复拍摄起点和朝向，重置定位。打开导航台的语音控制，确认语音已开启后测试 7、8、9。手持板日志应显示 `[REMOTE] ID=7 reported HTTP=200`。这仅表示车端收到了事件，路线执行结果请看导航台。
 
 手持端扫描后使用匹配热点的 BSSID 连接。扫描日志仍显示频率，但连接配置的 `freq` 保持 `0`，使用普通异步连接，并沿用连接状态等待与 DHCP 超时机制。启动连接时应看到 `[REMOTE] Joining BearPi-Car (standard connect)`。
 

@@ -1,4 +1,4 @@
-"""Windows desktop entry: start a passive live gateway, then open its app window."""
+"""Start the desktop gateway with opt-in voice motion, then open its app window."""
 import argparse
 import ctypes
 import json
@@ -48,7 +48,8 @@ def probe_backend(url):
 
 def backend_command(root, python, port):
     command = [str(python), "-u", str(root / "tools/voice_gateway.py"), "--port", str(port),
-               "--live", "--watch-car", "--scene", str(root / "dashboard/demo/scene_push_blue_cup.json")]
+               "--live", "--poll-car", "--scene-voice",
+               "--scene", str(root / "dashboard/demo/scene_push_blue_cup.json")]
     brush = root.parents[1] / "tmp/bearpi-gs-tools/brush-v0.3.0/brush_app.exe"
     if brush.is_file():
         command.extend(["--brush", str(brush)])

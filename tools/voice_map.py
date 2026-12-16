@@ -114,6 +114,10 @@ class VoiceMap:
             if not isinstance(target, str) or not target.strip():
                 raise VoiceMapError("Command %d target must be a non-empty string" % command_id)
             intent["target"] = target.strip()
+            if "scene_slot" in spec:
+                if spec["scene_slot"] not in ("A", "B"):
+                    raise VoiceMapError("Command %d scene_slot must be A or B" % command_id)
+                intent["scene_slot"] = spec["scene_slot"]
         elif action == "level":
             delta = spec.get("delta", 5)
             if type(delta) is not int or not 1 <= abs(delta) <= 20:

@@ -16,6 +16,7 @@ const stop = get("stop");
 const folderInput = get("photo-folder");
 const chooseFolder = get("pick-photos");
 const reconstruct = get("reconstruct");
+const clearScene = get("clear-scene");
 const reconstructionStatus = get("reconstruction-status");
 const reconstructionResult = get("reconstruction-result");
 const gsOption = get("train-gs");
@@ -95,6 +96,33 @@ let activating = false;
 let refreshingScene = false;
 let startupSceneResolved = false;
 let activatedResult;
+// A fresh recording starts without restoring either the active scene or the
+// most recent reconstruction. Only this page's new upload can fill the view.
+const freshView = location.hash === "#new";
+let uploadedJobId = null;
+window.addEventListener("hashchange", () => {
+  if ((location.hash === "#new") !== freshView) location.reload();
+});
+
+function recordingJob(job, submittedId) {
+  if (!freshView || (submittedId && job.id === submittedId)) return job;
+  return {state: "idle", gs_available: job.gs_available};
+}
+
+function showEmptyScene(empty) {
+  document.querySelector(".legend").style.visibility = empty ? "hidden" : "";
+  get("cloud-zoom").hidden = empty;
+  if (empty) {
+    get("scene-info").textContent = "等待上传照片";
+    target.hidden = true;
+    get("no-scene-target").hidden = false;
+    get("no-scene-target").textContent = "重建完成后显示场景目标";
+    get("route-empty").hidden = false;
+    get("route-empty").textContent = "选择场景目标后显示路线";
+  } else {
+    get("no-scene-target").textContent = "当前场景尚无已识别目标。";
+  }
+}
 
 const subtract = (a, b) => a.map((value, axis) => value - b[axis]);
 const dot = (a, b) => a.reduce((sum, value, axis) => sum + value * b[axis], 0);
@@ -147,7 +175,13 @@ function candidateLabel(item) {
   if (item.status === "reachable" && !item.unavailable_reason) return "可预览路线";
   if (!item.unavailable_reason && item.web_ready) return "可预览路线";
   if (!isPoint(item.geometry?.target)) return "证据不足";
-  if (scene?.calibration?.state !== "ready" && scene?.calibration) return "已定位 · 待场景标定";
+  if (scene?.calibration && scene.calibration.state !== "ready") {
+    if (scene.diagnostics?.calibration_failure === "table_plane" ||
+        scene.calibration.reason === "table support points are not sufficiently planar") {
+      return "已定位 · 桌面拟合失败";
+    }
+    return "已定位 · 待场景标定";
+  }
   if (["blocked", "unreachable"].includes(item.status)) return "路线受阻";
   return item.unavailable_reason || "证据不足";
 }
@@ -201,6 +235,7 @@ function buildModel(points, currentScene) {
   const markers = hasRouteGeometry(geometry) ? Object.fromEntries(
     ["start", "front", "stop", "target"].map(key => [key, local(geometry[key])])
   ) : null;
+  if (markers && isPoint(geometry.contact)) markers.contact = local(geometry.contact);
   const position = points.map(point => ({ ...point, xyz: local(point.xyz) }));
   // Frame the navigation area. Distant background points are still visible when zooming out.
   const focus = markers
@@ -316,9 +351,15 @@ function draw() {
     const cup = project(markers.target);
     const path = model.waypoints.length > 1 ? model.waypoints.map(project) : [start, end];
     for (let index = 1; index < path.length; index++) line(path[index - 1], path[index], colors.route, 2.5, [7, 5]);
-    circle(end, 6, colors.route, true);
+    const touch = markers.contact && project(markers.contact);
+    if (touch) {
+      circle(end, 4, colors.route);
+      line(end, touch, colors.route, 2);
+    }
+    const endpoint = touch || end;
+    circle(endpoint, 6, colors.route, true);
     circle(cup, 12, colors.cup, true);
-    label([end[0], end[1] + 24], activeTarget?.task === "contact" ? "接触终点" : "计划停车点", colors.route, width, height);
+    label([endpoint[0], endpoint[1] + 24], touch ? "车头接触点" : "车身中心停车位", colors.route, width, height);
   }
   if (!model.car) return;
   const start = project(model.car.start);
@@ -329,7 +370,7 @@ function draw() {
     line(front, [front[0] - 9 * Math.cos(angle + offset), front[1] - 9 * Math.sin(angle + offset)], colors.car, 2.1);
   }
   circle(start, 4.5, colors.car);
-  label([start[0], start[1] - 13], "小车位置（拍摄时）", colors.car, width, height);
+  label([start[0], start[1] - 13], carPositionLabel(), colors.car, width, height);
 }
 
 function selectView(next) {
@@ -440,6 +481,11 @@ function drawGsMarker(marker, project, width, height) {
     clipPath: "polygon(" + clip + ")" });
 }
 
+function carPositionLabel() {
+  const source = navigationForScene(scene)?.source;
+  return source && source !== "start" ? "小车位置（估计）" : "小车位置（拍摄时）";
+}
+
 function redrawGsNavigation() {
   const camera = gsViewer?.app.root.findByName("camera")?.camera;
   if (!camera || !gsViewer.state.loaded) return;
@@ -476,6 +522,7 @@ function redrawGsNavigation() {
     for (const [key, value] of Object.entries({x1:anchor.x, y1:anchor.y,
       x2:anchor.x + dx * extension, y2:anchor.y + dy * extension})) arrow.setAttribute(key, value);
     const text = get("gs-car-label");
+    if (text.textContent !== carPositionLabel()) text.textContent = carPositionLabel();
     text.setAttribute("x", limit(anchor.x + 15, 4, Math.max(4, width - 155)));
     text.setAttribute("y", limit(anchor.y - 15, 18, height - 6));
   }
@@ -488,6 +535,7 @@ function redrawGsNavigation() {
   const start = project(geometry.start);
   const end = project(geometry.stop);
   const front = project(geometry.front);
+  const touch = isPoint(geometry.contact) && project(geometry.contact);
   const path = (geometry.waypoints?.length > 1 ? geometry.waypoints : [geometry.start, geometry.stop]).map(project);
   const routeVisible = start && end && front && path.every(Boolean);
   route.toggleAttribute("hidden", !routeVisible);
@@ -498,8 +546,17 @@ function redrawGsNavigation() {
   set("gs-heading", { x1: start.x, y1: start.y, x2: front.x, y2: front.y });
   set("gs-path", { points: path.map(point => point.x + "," + point.y).join(" ") });
   set("gs-start", { cx: start.x, cy: start.y });
-  set("gs-end", { cx: end.x, cy: end.y });
-  set("gs-end-label", { x: end.x + 9, y: end.y + 19 });
+  get("gs-axle-guide").toggleAttribute("hidden", !carVisible);
+  if (carVisible) set("gs-axle-guide", {x1: anchor.x, y1: anchor.y, x2: start.x, y2: start.y});
+  get("gs-bumper-guide").toggleAttribute("hidden", !touch);
+  get("gs-center-stop").toggleAttribute("hidden", !touch);
+  if (touch) {
+    set("gs-center-stop", {cx: end.x, cy: end.y});
+    set("gs-bumper-guide", {x1: end.x, y1: end.y, x2: touch.x, y2: touch.y});
+  }
+  const endpoint = touch || end;
+  set("gs-end", { cx: endpoint.x, cy: endpoint.y });
+  set("gs-end-label", { x: endpoint.x + 9, y: endpoint.y + 19 });
 }
 
 async function showGaussians() {
@@ -623,14 +680,23 @@ function showRoute() {
   redrawGsNavigation();
 }
 
+function showMotionSteps(route) {
+  const legs = route.legs?.length ? route.legs : [route];
+  for (const leg of legs) {
+    if (leg.turn_deg) addStep(leg.turn_deg > 0 ? "左转" : "右转", number.format(Math.abs(leg.turn_deg)) + "°");
+    if (leg.distance_cm) addStep(leg.backward ? "倒车" : "前进", number.format(leg.distance_cm) + " cm");
+  }
+}
+
 function selectTarget(item, preview) {
   if (item && partitionTargets([item]).unconfirmed.length) item = undefined;
   activeTarget = item;
-  get("gs-end-label").textContent = item?.id === "__home" ? "拍摄时起点" : item?.task === "contact" ? "接触终点" : "计划停车点";
   const navigation = !viewingResult && scene.web_navigation_configured && sceneMatchesStatus() ? gatewayStatus?.navigation : null;
   activeRoute = item && !item.unavailable_reason && (item.web_ready || hasCandidate(item))
     ? (navigation ? (item.id === "__home" ? navigation.home_route : navigation.routes?.[item.id]) : item)
     : null;
+  get("gs-end-label").textContent = item?.id === "__home" ? "拍摄时起点"
+    : activeRoute?.geometry?.contact ? "车头接触点" : "车身中心停车位";
   selected = false;
   startConfirmed.checked = false;
   get("depart-status").hidden = true;
@@ -658,6 +724,7 @@ function selectTarget(item, preview) {
       modelPoints = points.map(point => point.label === "cup" ? { ...point, label: null, color: "#68788b" } : point);
     }
     const geometry = { ...scene.geometry, ...item?.geometry, ...activeRoute?.geometry,
+      contact: activeRoute?.geometry?.contact,
       waypoints: activeRoute?.waypoints || activeRoute?.geometry?.waypoints || item?.geometry?.waypoints };
     model = buildModel(modelPoints, { ...scene, geometry });
   }
@@ -668,28 +735,21 @@ function selectTarget(item, preview) {
   }
   if (activeRoute) {
     if (activeRoute.waypoints?.length > 2) addStep("途经", (activeRoute.waypoints.length - 2) + " 个路径点");
+    showMotionSteps(activeRoute);
     if (item.id === "__home") {
-      for (const leg of activeRoute.legs || []) {
-        if (leg.turn_deg) addStep(leg.turn_deg > 0 ? "左转" : "右转", number.format(Math.abs(leg.turn_deg)) + "°");
-        if (leg.distance_cm) addStep(leg.backward ? "倒车" : "前进", number.format(leg.distance_cm) + " cm");
-      }
       addStep("终点", "拍摄时起点及原朝向（估计）");
     } else {
-      if (activeRoute.turn_deg) addStep(activeRoute.turn_deg > 0 ? "左转" : "右转", number.format(Math.abs(activeRoute.turn_deg)) + "°");
-      if (activeRoute.distance_cm) addStep("前进", number.format(activeRoute.distance_cm) + " cm");
-    }
-    if (item.id !== "__home") {
-      if (item.task === "contact") addStep("终点", "接触" + item.name);
+      if (item.task === "contact") addStep("终点", "车头接触" + item.name + " · 实心点为车身中心停车位");
       else if (item.push_cm != null) addStep("终点", "接触后再推进 " + number.format(item.push_cm) + " cm");
       else addStep("停车", item.name + "旁" + (item.stand_off_cm ? " · 留 " + item.stand_off_cm + " cm" : ""));
     }
   }
   if (item && !item.unavailable_reason && !activeRoute && navigation) {
     get("route-empty").textContent = item.id === "__home" ? navigation.home_unavailable_reason || "返程路线不可用。"
-      : navigation.needs_scene_refresh ? "目标已被接触。可核对返程后回到起点，下一次物体任务前请更新场景。"
       : navigation.source === "unknown"
       ? "当前位置未确认。请把小车摆回拍摄时的起点，再点「重置起点」。"
-      : "小车已在此目标的计划停车点，请选择下一站。";
+      : navigation.source === item.id ? "已到达此站。可选下一站或回到起点。"
+      : "从当前停车点到此目标的通路未通过检查。可预览返程，或手动摆回后重置起点。";
   }
   get("route-empty").hidden = !get("route-empty").textContent;
   if (preview && activeRoute) showRoute();
@@ -735,7 +795,7 @@ function renderTargetButtons(items) {
     button.type = "button";
     button.className = "secondary-button target-choice";
     button.dataset.targetId = item.id;
-    button.textContent = item.name;
+    button.textContent = item.voice_slot ? item.voice_slot + " · " + item.name : item.name;
     button.setAttribute("aria-pressed", "false");
     if (item.unavailable_reason || item.status) {
       const detail = document.createElement("small");
@@ -798,6 +858,7 @@ async function loadScene(result) {
     const { points, count } = parseCloud(await response.arrayBuffer(), !result && !nextScene.calibration && Boolean(nextScene.geometry));
     const nextModel = buildModel(points, nextScene);
     if (revision !== sceneRequest) return;
+    if (freshView) showEmptyScene(false);
     scene = nextScene;
     viewingResult = Boolean(result);
     sceneCloud = { points };
@@ -856,6 +917,17 @@ function renderStatus(status) {
     }
   }
   const staleScene = scene?.web_navigation_configured && !sceneMatchesStatus();
+  const toggle = get("voice-toggle");
+  get("voice-panel").hidden = !status.scene_voice || (freshView && !model && !status.voice_enabled);
+  toggle.textContent = status.voice_enabled ? "关闭语音控制" : "开启语音控制";
+  toggle.setAttribute("aria-pressed", String(!!status.voice_enabled));
+  toggle.disabled = !status.voice_enabled && (viewingResult || !!staleScene ||
+    (status.mode === "live" && !["usb", "online"].includes(status.car_connection)));
+  get("voice-feedback").textContent = status.voice_error || (status.voice_starting ? "正在清理旧口令，请等语音开启后再说话。" :
+    status.voice_planning ? "正在规划语音路线…" :
+    status.voice_enabled ? "语音已开启 · 左转、右转、前往目标 A / B、返回起点。紧急时请按停车。" :
+    status.switchable_mailbox ? "语音已关闭，电脑已暂停读取口令。手持板仍可直接控制前进、后退。" :
+    "开启后按口令直接行驶。前进、后退仍由手持板控制。");
   if (staleScene && !refreshingScene) {
     startConfirmed.checked = false;
     refreshingScene = true;
@@ -871,10 +943,18 @@ function renderStatus(status) {
   mode.textContent = status.mode === "live" ? "实车" : "预演";
   const blueCup = status.blue_cup_id != null && status.last_command_id === status.blue_cup_id;
   const newVoiceCup = blueCup && !lastCommand?.blueCup;
-  lastCommand = { blueCup };
+  const newTarget = status.scene_voice && status.last_command_id != null && status.last_target &&
+    status.last_target !== lastCommand?.target;
+  lastCommand = { blueCup, target: status.last_target };
+  if (newTarget && !viewingResult && !staleScene && model && scene?.scene_id === status.scene_id) {
+    const item = scene?.targets?.find(entry => entry.id === status.last_target);
+    if (item) selectTarget(item, true);
+    else if (status.last_target === "__home") previewHome();
+  }
   if (newVoiceCup && model && scene.voice_navigation_configured) selectTarget(scene.targets[0], true);
   const id = status.last_command_id;
-  const title = blueCup ? "去蓝杯" : commandLabels[id];
+  const voiceTitle = status.scene_voice && ({5:"左转", 6:"右转", 7:"前往目标 A", 8:"前往目标 B", 9:"返回起点"})[id];
+  const title = voiceTitle || (blueCup ? "去蓝杯" : commandLabels[id]);
   const destination = scene?.targets?.find(item => item.id === status.last_target)?.name;
   command.textContent = id == null ? (status.last_target === "__home" ? "网页 · 回到起点" : destination ? "网页 · 去" + destination : "—")
     : title ? title + " · " + id : "ID " + id;
@@ -985,16 +1065,18 @@ function updateNavigationPosition() {
   get("route-note").textContent = (name ? "这段路线从上一站的预计停车位置出发。"
     : "路线从拍摄时的起点出发。小车没有实时定位。")
     + (scene.semantics?.support_assumption ? " 路线含按连续平整桌面推断的遮挡区，请核对实物通路。" : "");
-  if (navigation.needs_scene_refresh) get("route-note").textContent="目标已被接触，保留小车估计位姿。核对通路后可回到起点；下一次物体任务前请更新场景。";
-  if (activeTarget?.id === "__home") get("route-note").textContent="沿已执行路线倒车返回，并恢复原朝向。倒车暂按前进标定速度估算，请核对实际位置、朝向及返程空间。";
+  get("contact-reminder").hidden = !navigation.after_contact || gatewayStatus.mode !== "live";
+  if (activeRoute?.retreat_cm) get("route-note").textContent += " 出发后先倒车离开杯子，再转向下一站。倒车按前进标定速度估算。";
+  if (activeTarget?.id === "__home") get("route-note").textContent="沿来路倒车回到拍摄起点，恢复原朝向。倒车按前进标定速度估算，请确认实际位置和返程空间。";
   get("confirm-start-text").textContent = activeTarget?.id === "__home" ? "已核对实际位置、朝向及返程空间，杯子未挡住返程"
+    : navigation.after_contact ? "已复原物品，并核对小车位置、倒车及转向空间"
     : name ? "已核对小车位置、朝向和沿途空间"
     : "小车已摆回拍摄时的起点并对准车头";
   get("navigation-reset").disabled = ["running", "stopping"].includes(gatewayStatus.state);
 }
 
 get("navigation-reset").addEventListener("click", async () => {
-  if (gatewayStatus?.mode === "live" && !window.confirm("确认小车已摆回拍摄时的起点，并对准原车头方向？")) return;
+  if (gatewayStatus?.mode === "live" && !window.confirm("确认小车和物品已摆回拍摄时的位置，车头朝向也已复原？此操作只重置定位，不会让车移动。")) return;
   const feedback = get("navigation-message");
   try {
     await request("/navigation/reset", { method: "POST", headers: { "X-Car-Navigate": "reset", "X-Car-Scene": scene?.scene_id || "" } });
@@ -1068,6 +1150,11 @@ function updateReconstructionControls() {
 
 function updateActivation() {
   const result = latestResult;
+  const processing = submitting || activating || ["running", "uploading"].includes(currentJob?.state);
+  const moving = departing || gatewayStatus?.voice_planning || ["running", "stopping"].includes(gatewayStatus?.state);
+  clearScene.disabled = processing || moving || !(model || result || photos.length || currentJob?.state === "failed");
+  clearScene.title = moving ? "请先停车，再清除场景" : processing ? "请等待场景处理完成" :
+    "清空当前展示，保留照片、重建文件和标定";
   const semantic = result?.semantic_scene;
   activateScene.hidden = !result;
   const valid = semantic?.calibration?.state === "ready" && semantic.targets?.some(hasCandidate);
@@ -1164,7 +1251,7 @@ function renderJob(job) {
 async function pollReconstruction() {
   try {
     const job = await (await request("/reconstruction")).json();
-    if (!submitting) renderJob(job);
+    if (!submitting) renderJob(recordingJob(job, uploadedJobId));
   } catch {
     if (currentJob?.state === "running" || currentJob?.state === "uploading") {
       displayReconstructionStatus("暂时无法读取进度，正在重试。", true);
@@ -1174,6 +1261,13 @@ async function pollReconstruction() {
   }
 }
 
+clearScene.addEventListener("click", () => {
+  if (clearScene.disabled) return;
+  // Reuse the empty startup view and release the active WebGL context,
+  // pending scene requests and file inputs together. No server data changes.
+  history.replaceState(null, "", "#new");
+  location.reload();
+});
 chooseFolder.addEventListener("click", () => folderInput.click());
 folderInput.addEventListener("change", () => {
   photos = Array.from(folderInput.files).filter(file => /\.(jpe?g|png)$/i.test(file.name));
@@ -1219,8 +1313,10 @@ reconstruct.addEventListener("click", async () => {
       headers: { "Content-Type": "application/octet-stream", "X-Photo-Manifest-Bytes": String(manifest.byteLength) },
       body: new Blob([manifest, ...photos]),
     }, 120000);
+    const job = await response.json();
+    uploadedJobId = job.id;
     submitting = false;
-    renderJob(await response.json());
+    renderJob(job);
   } catch (error) {
     displayReconstructionStatus(error.message, true);
   } finally {
@@ -1251,7 +1347,8 @@ function renderSetup(status) {
   get("setup-connection").textContent=(connectionLabels[status.car_connection] || "正在检测小车")+" · 192.168.4.1";
   const rate=(value,unit)=>value ? number.format(value)+unit : "未标定";
   get("setup-rates").textContent="导航档位 "+(calibration.wheel_level || 20)+" · 前进 "+rate(calibration.forward_cm_per_sec," cm/s")
-    +" · 左转 "+rate(calibration.left_deg_per_sec," °/s")+" · 右转 "+rate(calibration.right_deg_per_sec," °/s");
+    +" · 左转 "+(calibration.turn_samples_deg?.left ? "分段标定" : rate(calibration.left_deg_per_sec," °/s"))
+    +" · 右转 "+(calibration.turn_samples_deg?.right ? "分段标定" : rate(calibration.right_deg_per_sec," °/s"));
   const busy=setupBusy || ["running","stopping"].includes(status.state);
   const connected=["online","usb"].includes(status.car_connection);
   for (const action of ["forward","backward","left","right"]) get("setup-"+action).disabled=busy || !connected || status.mode!=="live";
@@ -1273,6 +1370,18 @@ async function setupPost(path,body) {
     return payload;
   } finally { setupBusy=false;if(gatewayStatus)renderSetup(gatewayStatus); }
 }
+get("voice-toggle").addEventListener("click", async () => {
+  if (!gatewayStatus) return;
+  const enabled = !gatewayStatus.voice_enabled;
+  const scene_id = gatewayStatus.scene_id;
+  if (enabled && gatewayStatus.mode === "live" && !window.confirm(
+    "已核对小车位置、朝向和沿途空间？开启后识别到口令就会直接行驶。手动移动后请摆回并重置起点。")) return;
+  try {
+    await setupPost("/setup/voice", {enabled, scene_id});
+  } catch (error) {
+    window.alert(error.message);
+  }
+});
 get("setup-check").addEventListener("click",async()=>{
   const feedback=get("setup-feedback");feedback.textContent="正在检查小车连接…";
   try {
@@ -1300,6 +1409,7 @@ get("setup-save").addEventListener("click",async()=>{
 });
 get("setup-reset").addEventListener("click",()=>get("navigation-reset").click());
 
-loadScene();
+if (freshView) showEmptyScene(true);
+else loadScene();
 pollStatus();
 pollReconstruction();

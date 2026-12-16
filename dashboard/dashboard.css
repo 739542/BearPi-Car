@@ -62,6 +62,9 @@ h2 { font-size: 1rem; font-weight: 650; }
 #gs-car-label { fill: #44d9ed; stroke: #081321; stroke-width: 4; paint-order: stroke; font-size: 13px; font-weight: 600; }
 #gs-path { stroke: var(--accent); stroke-width: 3; stroke-dasharray: 7 5; }
 #gs-start { fill: #44d9ed; }
+#gs-axle-guide { stroke: #44d9ed; stroke-width: 1.5; stroke-dasharray: 2 4; }
+#gs-bumper-guide { stroke: var(--accent); stroke-width: 2; }
+#gs-center-stop { fill: var(--accent); }
 #gs-end { fill: #0a1725; stroke: var(--accent); stroke-width: 2; }
 #gs-end-label { fill: var(--accent); stroke: #081321; stroke-width: 4; paint-order: stroke; font-size: 13px; }
 .gs-target { position: absolute; inset: 0; pointer-events: none; }
@@ -95,6 +98,10 @@ h2 { font-size: 1rem; font-weight: 650; }
 .navigation-controls { grid-area: operations; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .side-panel { padding: 16px; }
 .side-panel h2 { margin-bottom: 12px; }
+.reconstruction-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.reconstruction-heading h2 { margin: 0; }
+.clear-scene { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--muted); font-size: .82rem; }
+.clear-scene:hover:enabled { color: var(--text); border-color: var(--muted); background: #15283b; }
 .reconstruction-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .reconstruction-actions a { color: var(--accent); font-size: .85rem; }
 .reconstruction-info { margin-top: 9px; overflow-wrap: anywhere; }

@@ -22,6 +22,41 @@ def fixture(scale=2.0, width=80.0):
 
 
 class CalibrationChecks(unittest.TestCase):
+    def test_distant_bad_tracks_do_not_tilt_the_whole_support_plane(self):
+        corners, floor, cameras = fixture(scale=1.)
+        inliers = floor.reshape(17, 17, 3)[::4, ::4].reshape(-1, 3)
+        all_points = np.vstack([inliers, [90, -8, 18], [92, 16, 19]])
+        for seed, scale in enumerate((1., 5., .5)):
+            order = np.random.default_rng(seed).permutation(len(all_points))
+            cal = geometry.calibrate_marker(corners/scale, 5, all_points[order]/scale, cameras/scale)
+            rejected = cal["plane_support"]["rejected_indices"]
+            self.assertEqual(set(order[rejected]), {25, 26})
+            np.testing.assert_allclose(cal["geometry"]["start"], [0, 0, 0], atol=1e-9)
+            self.assertAlmostEqual(cal["cm_per_scene_unit"], scale)
+
+    def test_refit_recovers_a_small_number_of_off_plane_tracks_at_any_scale(self):
+        for scale in (.7, 5.15):
+            corners, _, cameras = fixture(scale)
+            xy = np.mgrid[-20:20:6j, -20:20:8j].reshape(2, -1).T
+            points = np.column_stack([xy, np.zeros(len(xy))])
+            outliers = [9, 11, 13, 34, 36, 38]
+            points[outliers, 2] = [.9, -.9, .9, -.9, .9, -.9]
+            cal = geometry.calibrate_marker(corners, 5, points / scale, cameras)
+            self.assertEqual(cal["plane_support"]["rejected_indices"], outliers)
+            self.assertEqual(cal["plane_support"]["point_count"], 42)
+            np.testing.assert_allclose(cal["geometry"]["start"], [0, 0, 0], atol=1e-8)
+            with self.assertRaises(ValueError):
+                geometry.calibrate_marker(corners, 5, points / scale, cameras[:1])
+
+    def test_refit_rejects_competing_planes_and_sparse_outliers(self):
+        corners, floor, cameras = fixture()
+        stacked = np.vstack([floor, floor + [0, 0, 1.]])
+        sparse = floor.reshape(17, 17, 3)[::8, ::8].reshape(-1, 3).copy()
+        sparse[len(sparse)//2, 2] = 1.
+        for points in (stacked, sparse):
+            with self.assertRaises(geometry.TablePlaneError):
+                geometry.calibrate_marker(corners, 5, points, cameras)
+
     def sparse_floor(self):
         # Multi-view floor tracks can be clustered, with a few long baselines.
         # Removing a baseline changes the extrapolated height much more than

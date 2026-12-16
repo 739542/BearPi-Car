@@ -9,6 +9,7 @@
 #include "command.h"
 #include "config.h"
 #include "remote.h"
+#include "voice_control.h"
 
 #define SCAN_DONE 1u
 #define SCAN_TIMEOUT_MS 5000u
@@ -145,6 +146,11 @@ static void ReportCommands(struct netif *interface)
         if (id != 0) {
             const char *error;
             int status = VoicePostCommand(id, event, &error);
+            if (id == 24 && (status < 200 || status >= 300)) {
+                const char *stopError = NULL;
+                int stopStatus = VoicePostControl("stop", NULL, 0, &stopError);
+                printf("[REMOTE] ID=24 fallback stop HTTP=%d\r\n", stopStatus);
+            }
             if (status >= 200 && status < 300) {
                 printf("[REMOTE] ID=%u reported HTTP=%d\r\n", id, status);
             } else if (status < 0) {
@@ -156,6 +162,7 @@ static void ReportCommands(struct netif *interface)
         osDelay(VoiceTicks(20));
     }
     VoiceCommandsSetOnline(false);
+    VoiceLocalCancel();
     printf("[REMOTE] Wi-Fi link lost; reconnecting\r\n");
 }
 

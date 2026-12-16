@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+from time import monotonic
 from threading import Event, Lock, Thread
 from uuid import uuid4
 from urllib.request import ProxyHandler, Request, build_opener
@@ -18,7 +19,7 @@ from urllib.error import HTTPError
 
 from dashboard_scene import ASSETS, DASHBOARD, DEMO_SCENE, load_dashboard_scene, load_navigation_gs, scene_targets
 from reconstruction_jobs import ReconstructionJobs, UploadError
-from run_car_route import car_poster, execute, load_route, positive_number, route_actions, timed_actions
+from run_car_route import car_poster, execute, load_route, positive_number, route_actions, timed_actions, stop_with_retry
 from scene_navigation import AutoSceneNavigation, SceneNavigation
 from usb_car_control import usb_car_poster
 from voice_map import VoiceMap, VoiceMapError
@@ -28,6 +29,7 @@ from runtime_setup import RuntimeSetup,PULSE_SECONDS
 FORWARD_ID = 22
 BACKWARD_ID = 23
 STOP_ID = 24
+VOICE_REPEAT_SECONDS = 0.65
 SERIAL_BAUD_RATE = 115200
 SERIAL_READ_SIZE = 256
 CAR_TASK_URL = "http://192.168.4.1/tasks/next"
@@ -56,7 +58,7 @@ class VoiceGateway:
     def __init__(self, cup_id, turn, distance, level, actions, post=None, manual_seconds=0.5,
                  targets=None, navigation=None, left_id=None, right_id=None,
                  turn_level=15, turn_seconds=0.3, voice_map=None,
-                 turn_rate=None, left_rate=None, right_rate=None):
+                 turn_rate=None, left_rate=None, right_rate=None, scene_voice=False):
         validate_command_ids(cup_id, left_id, right_id)
         if type(turn_level) is not int or not 1 <= turn_level <= 30:
             raise ValueError("Voice turn level must be an integer in 1..30")
@@ -104,14 +106,24 @@ class VoiceGateway:
         self.motion_epoch = 0
         self.runtime_setup=None
         self.calibration_profile={}
+        self.turn_curves = {}
         self.calibration_level=level
         self.reconstruction_id=None
         self.car_status_url=CAR_STATUS_URL
+        self.scene_voice = scene_voice
+        self.voice_enabled = scene_voice and post is None
+        self.switchable_mailbox = False
+        self.voice_changed = Event()
+        self.voice_starting = False
+        self.voice_slots = {}
+        self.voice_planner = None
+        self.voice_error = None
 
     def calibration_status(self):
         return dict(wheel_level=self.calibration_level,forward_cm_per_sec=self.navigation_rates[0],
                     left_deg_per_sec=self.navigation_rates[1],right_deg_per_sec=self.navigation_rates[2],
-                    measurements=self.calibration_profile.get('measurements',{}),pulses=PULSE_SECONDS)
+                    measurements=self.calibration_profile.get('measurements',{}),pulses=PULSE_SECONDS,
+                    turn_samples_deg=self.turn_curves)
 
     def save_calibration(self,payload):
         with self.lock:
@@ -122,10 +134,12 @@ class VoiceGateway:
             except (ValueError,TypeError) as exc:return 422,{'error':str(exc)}
             except OSError as exc:return 500,{'error':'保存标定失败：'+str(exc)}
             self.calibration_profile=saved;self.calibration_level=saved['wheel_level'];self.level=self.calibration_level
+            self.turn_curves = saved.get('turn_samples_deg', {})
             self.navigation_rates=tuple(saved.get(k) for k in ('forward_cm_per_sec','left_deg_per_sec','right_deg_per_sec'))
             self.motion_epoch+=1
             if self.navigation:
                 self.navigation.forward_rate,self.navigation.left_rate,self.navigation.right_rate=self.navigation_rates
+                self.navigation.turn_curves = self.turn_curves
                 self.navigation.level=self.calibration_level;self.navigation.revision+=1
                 if hasattr(self.navigation,'_status_cache'):self.navigation._status_cache.clear()
             self.left_rate,self.right_rate=self.navigation_rates[1:]
@@ -133,23 +147,58 @@ class VoiceGateway:
 
     def test_motion(self,payload):
         action=payload.get('action');level=payload.get('wheel_level',self.calibration_level)
-        if action not in PULSE_SECONDS or type(level) is not int or not 1<=level<=30:
+        if type(action) is not str or action not in PULSE_SECONDS or type(level) is not int or not 1<=level<=30:
             return 422,{'error':'标定动作或档位无效'}
         with self.lock:
             if not self.post or self.car_connection not in ('online','usb'):
                 return 409,{'error':'小车尚未连通，不能执行实车短动'}
             if self.worker is not None or self.closing:return 409,{'error':'请先等待当前动作结束'}
+            seconds = PULSE_SECONDS[action]
+            if 'duration_ms' in payload:
+                ms = payload['duration_ms']
+                if (self.car_connection != 'usb' or action not in ('left', 'right')
+                        or type(ms) is not int or ms not in (100, 200, 300, 500)):
+                    return 422, {'error': '仅 USB 转向测试支持 100、200、300、500 毫秒'}
+                seconds = ms / 1000
             left,right={'forward':(level,level),'backward':(-level,-level),'left':(-level,level),'right':(level,-level)}[action]
-            actions=[(action,left,right,PULSE_SECONDS[action])]
+            actions=[(action,left,right,seconds)]
             self.motion_epoch+=1;self.step_unit='s';self.steps=list(actions);self.state='running';self.error=None
             self.last_command_id=self.last_target=None;self.cancel=Event()
             self.worker=Thread(target=self.run,args=(None,self.cancel,actions,actions))
             self.worker.start()
-            return 202,{'action':action,'seconds':PULSE_SECONDS[action],'wheel_level':level}
+            return 202,{'action':action,'seconds':seconds,'wheel_level':level}
+
+    def _switch_voice(self, enabled):
+        # Called with self.lock held. Wake the single reader and invalidate
+        # an in-flight response even when the switch went off and on again.
+        if self.voice_enabled != enabled:
+            self.voice_enabled = enabled
+            self.voice_starting = enabled and self.switchable_mailbox
+            self.voice_changed.set()
 
     def report_car_connection(self, state):
         with self.lock:
             self.car_connection = state
+            if self.scene_voice and self.post and state == "offline":
+                self._switch_voice(False)
+
+    def set_voice_enabled(self, payload):
+        enabled = payload.get("enabled")
+        with self.lock:
+            if not self.scene_voice or type(enabled) is not bool:
+                return 422, {"error": "当前启动方式未启用场景语音，或开关值无效。"}
+            if enabled:
+                if payload.get("scene_id") != self.scene_id or self.closing:
+                    return 409, {"error": "场景已更新，请重新核对目标。"}
+                if self.post and self.car_connection not in ("online", "usb"):
+                    return 409, {"error": "请先连接小车热点。"}
+                if self.worker or self.voice_planner:
+                    return 409, {"error": "请等待当前任务结束。"}
+            self._switch_voice(enabled)
+            self.voice_error = None
+            if not enabled:
+                self.motion_epoch += 1
+            return 200, {"enabled": enabled}
 
     def status(self):
         with self.lock:
@@ -175,6 +224,9 @@ class VoiceGateway:
                                          for command_id, (name, left, right, seconds) in self.manual_actions.items()],
                         level=self.level, fast=self.fast, last_intent=self.last_intent,
                         voice_map=self.map.version,
+                        scene_voice=self.scene_voice, voice_enabled=self.voice_enabled,
+                        voice_starting=self.voice_starting, switchable_mailbox=self.switchable_mailbox,
+                        voice_planning=self.voice_planner is not None, voice_error=self.voice_error,
                         navigation=navigation.status() if navigation is not None and nav_state is None else None)
         # A* may take seconds on large grids; it must never delay cancellation.
         if nav_state is not None:
@@ -182,7 +234,65 @@ class VoiceGateway:
         return result
 
     def submit(self, command_id):
+        if self.scene_voice and type(command_id) is int and command_id != STOP_ID:
+            intent = self.map.resolve(command_id)
+            if not intent or intent["do"] not in ("target", "home", "turn"):
+                # Straight movement is handled on the handset. Ignore wake,
+                # training and unmapped IDs, including noisy 255 readings.
+                return 422, {"error": "此口令不由导航台执行。"}
+            code, result = self._scene_command(command_id, intent)
+            if code >= 400:
+                with self.lock:
+                    self.voice_error = result["error"]
+            return code, result
         return self._submit(command_id)
+
+    def _scene_command(self, command_id, intent):
+        with self.lock:
+            if not self.voice_enabled or self.closing:
+                return 409, {"error": "请先在导航台开启语音控制。"}
+            if self.voice_starting:
+                return 409, {"error": "正在清理旧口令，请稍后再说。"}
+            if self.worker or self.voice_planner:
+                return 409, {"error": "正在规划或运动，本次口令已忽略。"}
+            self.voice_error = None
+            if intent["do"] != "turn":
+                navigation = self.navigation
+                if not isinstance(navigation, AutoSceneNavigation):
+                    return 409, {"error": "请先设为导航场景，再使用语音导航。"}
+                if navigation.source == "unknown":
+                    return 409, {"error": "当前位置未知，请将车摆回拍摄位置并重置起点。"}
+                target_id = HOME_TARGET
+                if intent["do"] == "target":
+                    item = self.voice_slots.get(intent.get("scene_slot"))
+                    if not item:
+                        return 409, {"error": "当前场景缺少这个语音目标。"}
+                    if item["id"] not in navigation.targets:
+                        return 409, {"error": item.get("unavailable_reason") or "目标路线受阻。"}
+                    target_id = item["id"]
+                # Keep polling while A* runs. A stop or a new scene invalidates
+                # this snapshot even if planning has not returned yet.
+                self.voice_planner = Thread(target=self._plan_voice, args=(
+                    command_id, target_id, self.scene_id, navigation,
+                    navigation.snapshot_state(), self.motion_epoch))
+                self.voice_planner.start()
+                return 202, {"state": "planning", "target": target_id}
+        return self._submit(command_id)
+
+    def _plan_voice(self, command_id, target_id, scene_id, navigation, state, epoch):
+        try:
+            route = navigation.plan_snapshot(target_id, state)
+            code, result = self._submit(command_id, target_id, str(state[1]), scene_id,
+                                        (navigation, state[1], epoch, route))
+            error = result.get("error") if code >= 400 else None
+        except Exception as exc:
+            error = f"语音路线规划失败：{exc}"
+        with self.lock:
+            if error and self.navigation is navigation and self.motion_epoch == epoch:
+                self.voice_error = error
+            self.voice_planner = None
+        if error:
+            print(f"[voice] ID={command_id}: {error}", flush=True)
 
     def navigate(self, target_id=BLUE_CUP_TARGET, revision=None, scene_id=None):
         with self.lock:
@@ -210,10 +320,27 @@ class VoiceGateway:
                     or not any(not item.get("unavailable_reason") for item in candidate.get("targets", []))):
                 return 409, {"error": "尚无可靠标定或可通行路线，不能设为导航场景。"}
             active = copy.deepcopy(candidate)
+            self.voice_slots = {}
+            self._switch_voice(self.scene_voice and self.post is None)
+            self.voice_error = None
             for target in active["targets"]:
+                target.pop("voice_slot", None)
                 target["web_ready"] = not bool(target.get("unavailable_reason"))
-            active.update(scene_id=uuid4().hex, web_navigation_configured=True, voice_navigation_configured=False)
+                point = (target.get("geometry") or {}).get("target")
+                if (self.scene_voice and target.get("status") != "unlocalized"
+                        and isinstance(point, (list, tuple)) and len(point) == 3
+                        and all(type(x) in (int, float) and math.isfinite(x) for x in point)
+                        and len(self.voice_slots) < 2):
+                    # Keep blocked targets in place, matching the dashboard's
+                    # located list. Never silently shift B into slot A.
+                    slot = "AB"[len(self.voice_slots)]
+                    target["voice_slot"] = slot
+                    self.voice_slots[slot] = target
+            active.update(scene_id=uuid4().hex, web_navigation_configured=True,
+                          voice_navigation_configured=bool(self.voice_slots))
             navigation = AutoSceneNavigation(active, self.level, *self.navigation_rates)
+            if self.level == self.calibration_level:
+                navigation.turn_curves = self.turn_curves
             active.pop("navigation_grid", None)
             self.scene_id = active["scene_id"]
             self.navigation = navigation
@@ -232,9 +359,8 @@ class VoiceGateway:
                 return 409, {"error": "场景已切换，请重新加载后再重置起点。"}
             if not self.navigation or self.worker is not None or self.closing:
                 return 409, {"error": "停车后才能重置小车的起点。"}
-            if getattr(self.navigation,"scene_invalidated",False):
-                return 409, {"error":"杯子已被接触，物体位置可能改变。请更新场景后再继续导航。"}
             self.navigation.edit_pose("start")
+            self.voice_error = None
             self.state = "idle"
             self.error = None
             self.last_target = self.last_command_id = None
@@ -251,13 +377,15 @@ class VoiceGateway:
             if command_id is not None:
                 if type(command_id) is not int:
                     return 422, {"error": "command_id must be an integer"}
-                if command_id in self.turn_actions:
+                if command_id == STOP_ID:
+                    intent = {"do": "stop"}
+                    self.voice_error = None
+                elif self.scene_voice and (not self.voice_enabled or self.voice_starting):
+                    return 409, {"error": "语音控制未开启。"}
+                elif command_id in self.turn_actions:
                     intent = {"do": "turn"}
                 else:
                     intent = self.map.resolve(command_id)
-                # Stop is always accepted, even if a map omits it.
-                if intent is None and command_id == STOP_ID:
-                    intent = {"do": "stop"}
                 if intent is None and command_id == self.cup_id:
                     intent = {"do": "target", "target": BLUE_CUP_TARGET}
                 if intent is None:
@@ -272,12 +400,12 @@ class VoiceGateway:
                 self.level = max(5, min(30, self.level + intent["delta"]))
                 return 200, {"ok": True, "level": self.level}
 
-            if intent and intent["do"] == "target":
+            if intent and intent["do"] == "target" and not prepared:
                 target_id = intent["target"]
             elif intent and intent["do"] == "home":
                 target_id = HOME_TARGET
 
-            if command_id is not None and target_id is not None and self.scene_id is not None:
+            if command_id is not None and target_id is not None and self.scene_id is not None and not prepared:
                 return 422, {"error": "Voice navigation bindings were cleared when the scene changed."}
 
             stopping = intent is not None and intent["do"] == "stop"
@@ -320,10 +448,12 @@ class VoiceGateway:
                         return 409, {"error": "小车当前位置未确认。请摆回拍摄时的起点，再重置起点。"}
                     if command_id is None and revision != str(self.navigation.revision):
                         return 409, {"error": "起点已更新，请核对新路线后再出发。"}
-                    if self.post and command_id is not None and self.navigation.source != "start":
+                    if self.post and command_id is not None and not prepared and self.navigation.source != "start":
                         return 409, {"error": "请在网页核对上一段停车位姿后继续实车导航。"}
                     segment = prepared[3] if prepared else self.navigation.plan(target_id)
                     if segment is None:
+                        if self.navigation.source != target_id:
+                            return 409, {"error": "从当前停车点到此目标的路线未通过净空检查。请检查返程或手动摆回起点后重置。"}
                         return 409, {"error": "小车已在这个目标的计划停车点。"}
                     preview, actions = segment["preview"], segment["timed"]
                 elif target_id == BLUE_CUP_TARGET:
@@ -380,7 +510,8 @@ class VoiceGateway:
             rate = self.left_rate if degrees > 0 else self.right_rate
             if not rate:
                 return None
-            return timed_actions(degrees, 0.0, level, 1.0, rate)
+            return timed_actions(degrees, 0.0, level, 1.0, rate,
+                                 curves=self.turn_curves if level == self.calibration_level else None)
         if action == "macro":
             steps = []
             for step in intent["steps"]:
@@ -399,7 +530,7 @@ class VoiceGateway:
         try:
             if self.post is not None:
                 if stop_only:
-                    self.post("stop")
+                    stop_with_retry(self.post)
                 else:
                     execute(actions, self.post, cancel)
             elif not stop_only and not cancel.is_set():
@@ -424,10 +555,9 @@ class VoiceGateway:
                 elif home:
                     self.navigation.finish_home()
                 elif self.state in ("completed", "previewed"):
-                    if self.post is None and segment.get("contact_target"):
-                        # A preview did not move the real cup or change the map.
-                        self.navigation.edit_pose("start")
-                    else:self.navigation.finish(target_id, segment)
+                    # Preview advances the simulated pose only, so the same
+                    # next-stop and home plans are available without the car.
+                    self.navigation.finish(target_id, segment)
                 elif self.post:
                     self.navigation.edit_pose("unknown")
             self.worker = None
@@ -436,11 +566,14 @@ class VoiceGateway:
     def close(self):
         with self.lock:
             self.closing = True
+            planner = self.voice_planner
             worker = self.worker
             if worker is not None:
                 self.cancel.set()
         if worker is not None:
             worker.join()
+        if planner is not None:
+            planner.join()
 
 
 def handler_for(gateway, scene=None, cloud=None, reconstruction=None, gaussians=None):
@@ -551,6 +684,7 @@ def handler_for(gateway, scene=None, cloud=None, reconstruction=None, gaussians=
                     self.send_json(400,{'error':str(exc)});return
                 if self.path=='/setup/calibration':code,result=gateway.save_calibration(payload)
                 elif self.path=='/setup/pulse':code,result=gateway.test_motion(payload)
+                elif self.path=='/setup/voice':code,result=gateway.set_voice_enabled(payload)
                 else:self.send_json(404,{'error':'unknown setup action'});return
                 result['status']=gateway.status();self.send_json(code,result);return
             activation = re.fullmatch(r"/reconstruction/([0-9a-f]{32})/activate", self.path)
@@ -661,7 +795,37 @@ def read_car_tasks(url, gateway, shutdown, report_connection=None):
     request = Request(url, headers={"X-Car-Control": "1"})
     last_error = None
     connected = False
+    last_seen = {}
+    missed = 0
+    managed = getattr(gateway, "switchable_mailbox", False)
+    last_mode = None
     while not shutdown.is_set():
+        if managed:
+            with gateway.lock:
+                changed = gateway.voice_changed.is_set()
+                gateway.voice_changed.clear()
+                enabled = gateway.voice_enabled
+                moving = gateway.worker is not None
+            if changed or last_mode != enabled:
+                last_mode = enabled
+                missed, last_error, connected = 0, None, False
+                last_seen.clear()
+                print("[car poll] " + ("clearing pending tasks" if enabled else "status only"), flush=True)
+            if not enabled:
+                # Never consume the mailbox while voice is off. Skip even
+                # the read-only probe while the car is executing a route.
+                if moving:
+                    shutdown.wait(.1)
+                    continue
+                try:
+                    check_car_status(gateway.car_status_url, opener)
+                    state = "online"
+                except (OSError, ValueError, HTTPException):
+                    state = "offline"
+                if not gateway.voice_changed.is_set() and report_connection is not None:
+                    report_connection(state)
+                gateway.voice_changed.wait(1.)
+                continue
         try:
             with opener.open(request, timeout=0.35) as response:
                 command_id = None
@@ -678,16 +842,37 @@ def read_car_tasks(url, gateway, shutdown, report_connection=None):
                 elif response.status != 204:
                     raise ValueError(f"unexpected HTTP {response.status}")
         except (OSError, ValueError, HTTPException) as exc:
-            connected = False
+            if managed and gateway.voice_changed.is_set():
+                continue
+            missed += 1
             error = str(exc)
-            if error != last_error:
+            # One lost mailbox reply is not a lost controller connection.
+            if missed == 2 or (not connected and missed == 1):
+                connected = False
                 if report_connection is not None:
                     report_connection("offline")
+            if error != last_error:
                 print(f"[car poll] {error}", file=sys.stderr, flush=True)
             last_error = error
             shutdown.wait(0.5)
             continue
 
+        if managed:
+            with gateway.lock:
+                stale = gateway.voice_changed.is_set() or not gateway.voice_enabled
+                if not stale and gateway.voice_starting and command_id is None:
+                    # The car returns 204 when the mailbox is empty. Older
+                    # commands have no timestamp and cannot be replayed.
+                    gateway.voice_starting = False
+                    print("[car poll] voice ready", flush=True)
+                discard = stale or gateway.voice_starting
+            if discard and command_id != STOP_ID:
+                if command_id is not None:
+                    print(f"[car poll] discarded queued ID={command_id}", flush=True)
+                shutdown.wait(.025)
+                continue
+
+        missed = 0
         if not connected:
             connected = True
             if report_connection is not None:
@@ -695,11 +880,22 @@ def read_car_tasks(url, gateway, shutdown, report_connection=None):
         if last_error is not None:
             print("[car poll] connection recovered", flush=True)
             last_error = None
+        # The board processes one socket at a time. Keep reading for stop
+        # (also handled on the car itself), but give wheel refreshes priority.
+        interval = .35 if getattr(gateway, "worker", None) is not None else .15
         if command_id is not None and not shutdown.is_set():
+            # SEN0539 can report 5,0,5 in 200 ms with different event IDs.
+            # Refresh the window on every echo. Never suppress a stop.
+            now = monotonic()
+            previous = last_seen.get(command_id)
+            last_seen[command_id] = now
+            if command_id != STOP_ID and previous is not None and now - previous < VOICE_REPEAT_SECONDS:
+                shutdown.wait(interval)
+                continue
             status, result = gateway.submit(command_id)
             outcome = result.get("error", "accepted")
             print(f"[car poll] ID={command_id}: {outcome} ({status})", flush=True)
-        shutdown.wait(0.1)
+        shutdown.wait(interval)
 
 
 def check_car_status(url=CAR_STATUS_URL,opener=None,timeout=.8):
@@ -742,6 +938,8 @@ def main():
     parser.add_argument("--plan", type=Path, help="Blue-cup route JSON (requires --blue-cup-id)")
     parser.add_argument("--scene", type=Path, help="Dashboard scene JSON with geometry and a neighboring PLY")
     parser.add_argument("--navigation-gs", type=Path, help="Aligned GS manifest from align_navigation_gs.py")
+    parser.add_argument("--unconfirmed-pose", action="store_true",
+                        help="After an interrupted run, restore the scene without assuming the car is at the start")
     parser.add_argument("--reconstruction-dir", type=Path, default=DASHBOARD.parent / "local_reconstructions",
                         help="Output folder for local photo reconstruction jobs")
     parser.add_argument("--reconstruction-device", choices=("auto", "cpu", "cuda"), default="auto",
@@ -757,6 +955,8 @@ def main():
                         help="Duration of each left/right voice pulse; not a calibrated angle (default: 0.3)")
     parser.add_argument("--voice-map", type=Path,
                         help="Voice command map JSON (default: tools/voice_map.json)")
+    parser.add_argument("--scene-voice", action="store_true",
+                        help="Bind voice to located targets A/B and home. Enable live voice in the dashboard.")
     parser.add_argument("--voice-target", action="append", metavar="ID=TARGET",
                         help="Bind a command ID to a scene target, e.g. 8=figurine (repeatable)")
     parser.add_argument("--listen", default="127.0.0.1", help="LAN address or 0.0.0.0 for a physical voice board")
@@ -786,7 +986,10 @@ def main():
     except (OSError,ValueError) as exc:
         print(f'[setup] {exc}',file=sys.stderr);saved_setup={}
     args.wheel_level=args.wheel_level or saved_setup.get('wheel_level',20)
+    curves = {}
     if args.wheel_level==saved_setup.get('wheel_level'):
+        curves = {side: points for side, points in saved_setup.get('turn_samples_deg', {}).items()
+                  if not args.turn_deg_per_sec and not getattr(args, side + '_turn_deg_per_sec')}
         args.forward_cm_per_sec=args.forward_cm_per_sec or saved_setup.get('forward_cm_per_sec')
         args.left_turn_deg_per_sec=args.left_turn_deg_per_sec or args.turn_deg_per_sec or saved_setup.get('left_deg_per_sec')
         args.right_turn_deg_per_sec=args.right_turn_deg_per_sec or args.turn_deg_per_sec or saved_setup.get('right_deg_per_sec')
@@ -842,8 +1045,8 @@ def main():
         parser.error("Use distinct USB ports for the car and the voice board")
     if args.poll_car:
         try:
-            request = Request(args.poll_car)
-            if request.type not in ("http", "https") or not request.host:
+            poll_request = Request(args.poll_car)
+            if poll_request.type not in ("http", "https") or not poll_request.host:
                 raise ValueError("expected an HTTP URL with a host")
         except ValueError as exc:
             parser.error(f"Invalid --poll-car URL: {exc}")
@@ -867,7 +1070,7 @@ def main():
         if args.live and not calibrated:
             parser.error("--live requires measured speeds for the route actions")
         if calibrated:
-            actions = timed_actions(turn, distance, args.wheel_level, args.forward_cm_per_sec, args.turn_deg_per_sec)
+            actions = timed_actions(turn, distance, args.wheel_level, args.forward_cm_per_sec, args.turn_deg_per_sec, curves=curves)
             if any(not math.isfinite(action[3]) for action in actions):
                 parser.error("The measured speeds imply an invalid motion duration")
 
@@ -901,7 +1104,7 @@ def main():
         turn_rate = args.right_turn_deg_per_sec if angle < 0 else args.turn_deg_per_sec
         timed = None
         if args.forward_cm_per_sec and (not angle or turn_rate):
-            timed = timed_actions(angle, length, args.wheel_level, args.forward_cm_per_sec, turn_rate)
+            timed = timed_actions(angle, length, args.wheel_level, args.forward_cm_per_sec, turn_rate, curves=curves)
             if any(not math.isfinite(action[3]) for action in timed):
                 parser.error("The measured speeds imply an invalid motion duration")
         item.update(live_ready=bool(timed), web_ready=scene["web_navigation_configured"])
@@ -933,13 +1136,22 @@ def main():
                              voice_map=voice_map,
                                turn_rate=args.turn_deg_per_sec,
                                left_rate=args.left_turn_deg_per_sec,
-                               right_rate=args.right_turn_deg_per_sec)
+                               right_rate=args.right_turn_deg_per_sec, scene_voice=args.scene_voice)
         gateway.navigation_rates = (args.forward_cm_per_sec,
                                     args.left_turn_deg_per_sec or args.turn_deg_per_sec,
                                     args.right_turn_deg_per_sec or args.turn_deg_per_sec)
         gateway.runtime_setup=runtime_setup;gateway.calibration_profile=saved_setup
+        gateway.turn_curves = curves
+        if navigation:
+            navigation.turn_curves = curves
         gateway.calibration_level=args.wheel_level
         gateway.car_status_url=args.watch_car or CAR_STATUS_URL
+        # Keep standalone mailbox and USB operation unchanged. In desktop
+        # Wi-Fi mode a single reader switches between status and voice.
+        gateway.switchable_mailbox = bool(args.live and args.scene_voice and args.poll_car
+                                         and not args.car_serial_port)
+        if gateway.switchable_mailbox and not args.watch_car:
+            gateway.car_status_url = f"{poll_request.type}://{poll_request.host}/voice/status"
         if args.car_serial_port:
             gateway.report_car_connection("usb")
         elif args.poll_car:
@@ -956,6 +1168,8 @@ def main():
                 code,_=gateway.activate_scene(candidate,job_cloud,job_gs)
                 if code==200:gateway.reconstruction_id=saved_setup['active_scene_id']
             except (OSError,ValueError,UploadError) as exc:print(f'[setup] scene restore: {exc}',file=sys.stderr)
+        if args.unconfirmed_pose and gateway.navigation is not None:
+            gateway.navigation.edit_pose("unknown")
         stack.callback(reconstruction.close)
         server = stack.enter_context(ThreadingHTTPServer(
             (args.listen, args.port), handler_for(gateway, scene, cloud, reconstruction, gaussians),
@@ -983,7 +1197,7 @@ def main():
                             args=(args.poll_car, gateway, shutdown,
                                   None if args.car_serial_port else gateway.report_car_connection))
             reader.start()
-            print(f"[car poll] reading {args.poll_car}", flush=True)
+            print(f"[car poll] configured {args.poll_car}", flush=True)
         if args.live and args.watch_car and not args.poll_car and not args.car_serial_port:
             status_reader=Thread(target=read_car_status,args=(args.watch_car,gateway,shutdown))
             status_reader.start()
@@ -1000,6 +1214,7 @@ def main():
             pass
         finally:
             shutdown.set()
+            gateway.voice_changed.set()
             if reader is not None:
                 reader.join()
             if status_reader is not None:status_reader.join()
