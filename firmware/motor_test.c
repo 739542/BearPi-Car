@@ -11,23 +11,27 @@
  * AT+CAR=<0..6> on existing USB debug UART0; no competing UART reader.
  * No automatic motion. AT+CAR tests run at most 500 ms.
  */
-static osMutexId_t g_lock;
-static char g_request;
-static int g_busy;
-static int g_ready;
-static char g_drive;
-static int joy_l, joy_r;
-static unsigned int g_drive_tick;
-/* Protected by g_lock. Only the motor thread can report completion. */
+/* 线程共享状态区：Wi-Fi/串口线程负责往里写，MotorTask 电机线程每 10ms 负责读 */
+static osMutexId_t g_lock;       /* 互斥锁，防两个线程同时改下面变量打架 */
+static char g_request;           /* 一次性纸条：'s'=立刻急停，'1'~'6'=串口单次点动，0=无 */
+static int g_busy;               /* 点动占用标志：1=正在执行 500ms 点动测试，拦截其他控制 */
+static int g_ready;              /* 就绪开关：硬件初始化完且无故障才置 1，为 0 时拒绝一切控车 */
+static char g_drive;             /* 持续驾驶开关：0=停，'j'=无线/摇杆调速，'3'~'a'=串口按键 */
+static int joy_l, joy_r;         /* 目标左右轮速（带正负号，绝对值 0~100 对应 PWM 占空比） */
+static unsigned int g_drive_tick;/* 喂狗时间戳：记录最近一次收到合法指令的时刻 */
+/* 车端定时段执行状态（供 3DGS 导航/语音短动作使用）：由 g_lock 保护，只有电机线程能标记完成 */
 enum { IDLE, PENDING_START, MOVING_TIMED, TIMED_DONE };
 static int g_timed;
 static unsigned g_duration, g_started;
 
+/* 固件层 700ms 看门狗判定：osKernelGetTickFreq() 是 1 秒滴答数，整数 *7/10 代替小数 *0.7 避免浮点开销 */
 static int DriveExpired(unsigned now)
 {
     return (unsigned)(now - g_drive_tick) >= osKernelGetTickFreq() * 7 / 10;
 }
 
+/* 底层硬件急停（static 私有，只允许 MotorTask 调用，不让 Wi-Fi 线程直接碰引脚）
+ * 两步组合拳：先关 PWM 脉冲，再把 GPIO7/8 切回普通输出强行拉低（否则急速 100% 纯高电平时停不住） */
 static unsigned int Stop(void)
 {
     unsigned int error = 0;
@@ -57,12 +61,12 @@ static int Reverses(char before, char after)
                                RightForward(before) != RightForward(after));
 }
 
-/* Restore the upstream chassis polarity fix (1c6c5e6): DIR high is forward.
- * Logical wheel order and motor polarity are independent corrections. */
+/* 实车底盘电机接线方向与原文档相反，这里用宏做软件极性翻转，免拆线且上层统一“正数=前进” */
 #ifndef CAR_INVERT_MOTORS
 #define CAR_INVERT_MOTORS 1
 #endif
 
+/* 把逻辑上的前进/后退翻译成方向引脚（GPIO10/12）的高低电平 */
 static WifiIotGpioValue DriveLevel(int forward)
 {
 #if CAR_INVERT_MOTORS
@@ -72,6 +76,9 @@ static WifiIotGpioValue DriveLevel(int forward)
 #endif
 }
 
+/* 底层硬件启动电机：cmd 决定正反转，l/r 是逻辑左右轮速度百分比（0~100 非负整数）
+ * 实车通道映射：M1(GPIO10方向 + GPIO7/PWM0快慢)=物理右轮，M2(GPIO12方向 + GPIO8/PWM1快慢)=物理左轮
+ * 100% 满速直接拉高 GPIO 恒定通电；其余用 PWM 占空比 = (速度*400)/40000 = 速度% */
 static unsigned int StartWheels(char cmd, int l, int r)
 {
     unsigned int error = 0;
@@ -108,6 +115,9 @@ static unsigned int Start(char cmd)
 }
 
 void CarWifiStart(void);
+/* 统一速度写入核心（支持持续驾驶 ms=0 和定时段运动 ms>0）：
+ * 接收 [-30, 30] 相对轮速，普通模式(fast=0)上限 60%，急速模式(fast=1)上限 100%；
+ * 0~15 保持 1:1 细调，超过 15 线性拉升到上限，再按 peak 归一化等比缩放两轮，写共享变量并喂狗 */
 static int SetWheels(int l, int r, int fast, unsigned ms)
 {
     if (l < -30 || l > 30 || r < -30 || r > 30) return 1;
@@ -133,18 +143,20 @@ static int SetWheels(int l, int r, int fast, unsigned ms)
     return 0;
 }
 
+/* 对外暴露的持续控车入口（由 wireless.c 的 control() 以及本文件 CarJoy() 调用） */
 int CarSetWheels(int l, int r, int fast)
 {
     return SetWheels(l, r, fast, 0);
 }
 
+/* 对外暴露的定时段运动入口（由 wireless.c 的 timed 指令调用，跑满 ms 毫秒后车端自动停） */
 int CarTimedStart(int l, int r, unsigned ms)
 {
     if (!ms || ms > 30000u || (!l && !r)) return 1;
     return SetWheels(l, r, 0, ms);
 }
 
-/* A late heartbeat must never restart a stopped or expired segment. */
+/* 定时段进度查询与心跳续命（由 wireless.c 的 progress 指令调用）：1=已完成，0=运行中并喂狗，-1=已中断/超时 */
 int CarTimedProgress(void)
 {
     osMutexAcquire(g_lock, osWaitForever);
@@ -160,6 +172,7 @@ int CarTimedProgress(void)
     return result;
 }
 
+/* 对外暴露的急停接口（给 wireless.c 调用）：不直接碰硬件，只清状态并留 's' 急停纸条让 MotorTask 去停 */
 void CarWifiStop(void)
 {
     osMutexAcquire(g_lock, osWaitForever);
@@ -169,7 +182,8 @@ void CarWifiStop(void)
     osMutexRelease(g_lock);
 }
 
-/* Each wheel is encoded as two decimal digits: 00=full reverse, 30=idle, 60=full forward. */
+/* 下面三个是 USB 串口调试命令回调（电脑连 USB 调试台时用）：
+ * CarJoy(AT+JOY)：圆形鼠标摇杆/USB导航，解码后直接走 CarSetWheels() */
 static hi_u32 CarJoy(hi_s32 argc, const hi_char **argv)
 {
     if (argc != 1 || !argv || !argv[0]) return 1;
@@ -184,6 +198,7 @@ static hi_u32 CarJoy(hi_s32 argc, const hi_char **argv)
     return 0;
 }
 
+/* CarCommand(AT+CAR=0~6)：单次点动测试（每次最多跑 0.5s 自动停，装底盘测方向用） */
 static hi_u32 CarCommand(hi_s32 argc, const hi_char **argv)
 {
     if (argc != 1 || argv == NULL || argv[0] == NULL ||
@@ -201,7 +216,7 @@ static hi_u32 CarCommand(hi_s32 argc, const hi_char **argv)
     return 0;
 }
 
-/* Host refreshes every 150ms. Expire even if the host disappears. */
+/* CarDrive(AT+DRIVE)：电脑键盘按住方向键的持续控制 */
 static hi_u32 CarDrive(hi_s32 argc, const hi_char **argv)
 {
     if (argc != 1 || argv == NULL || argv[0] == NULL || argv[0][0] == '\0' || argv[0][1] != '\0' ||
@@ -235,10 +250,12 @@ static const at_cmd_func g_commands[] = {
     { "+DRIVE", 6, NULL, NULL, CarDrive, NULL }
 };
 
+/* 电机控制主线程：全系统唯一直接操作硬件引脚的线程，每 10ms 循环读共享变量并做安全兜底 */
 static void MotorTask(void *arg)
 {
     unsigned int error;
     (void)arg;
+    /* 上电先初始化引脚并立刻调 Stop() 确保停稳，没报错才把 g_ready 置 1 放行控车 */
     error = GpioInit();
     error |= Stop();
     error |= IoSetFunc(WIFI_IOT_IO_NAME_GPIO_10, WIFI_IOT_IO_FUNC_GPIO_10_GPIO);
@@ -301,6 +318,7 @@ static void MotorTask(void *arg)
             g_busy = 0;
             osMutexRelease(g_lock);
         } else if (cmd == 's') {
+            /* 收到外部急停纸条（如 CarWifiStop 写入的 's'），立刻执行底层硬件停车并记下时刻 */
             Stop();
             if (active) stopped_at = osKernelGetTickCount();
             active = 0;
@@ -308,6 +326,7 @@ static void MotorTask(void *arg)
         }
         osMutexAcquire(g_lock, osWaitForever);
         unsigned now = osKernelGetTickCount();
+        /* 检查定时段是否跑满设定时长，或者 700ms 固件看门狗是否超时：任一满足就清零 g_drive 停车 */
         int finished = g_timed == MOVING_TIMED && (unsigned)(now - g_started) >= g_duration;
         if (g_drive && DriveExpired(now)) {
             g_timed = IDLE;
@@ -318,7 +337,9 @@ static void MotorTask(void *arg)
         char desired = g_drive;
         int analog = desired == 'j';
         int l = analog ? joy_l : 0, r = analog ? joy_r : 0;
+        /* 把左右轮正负号翻译成方向码（'4'前/'3'后/'5'左转/'6'右转），方便后面判断是不是正反转切换 */
         if (analog) desired = l >= 0 ? (r >= 0 ? '4' : '6') : (r >= 0 ? '5' : '3');
+        /* 只有目标状态或速度真的变了，才去改动电机 */
         if (desired != active || l != active_l || r != active_r) {
             error = 0;
             if (active) {
@@ -326,11 +347,11 @@ static void MotorTask(void *arg)
                 stopped_at = osKernelGetTickCount();
                 active = 0;
             }
-            /* Fresh start and same-direction speed changes have no fixed delay.
-             * Reverse only after 100 ms stopped. Never sleep while holding lock. */
+            /* 正反转 100ms 防冲击缓冲：若要反转且停下还不到 100ms(Freq/10)，先跳过启动不持锁死等，下一轮再来 */
             int waiting = Reverses(last_motion, desired) &&
                 (unsigned int)(osKernelGetTickCount() - stopped_at) < osKernelGetTickFreq() / 10;
             if (desired && !waiting && error == 0) {
+                /* 传给 StartWheels 的 l/r 先取绝对值(0~100%)，正负方向已经装进 desired 里了 */
                 error = analog ? StartWheels(desired, l < 0 ? -l : l, r < 0 ? -r : r) : Start(desired);
                 if (error == 0) {
                     active = desired; last_motion = desired;
@@ -340,6 +361,7 @@ static void MotorTask(void *arg)
                     }
                 }
             }
+            /* 万一驱动报错，立刻拉低 g_ready 自锁并急停 */
             if (error != 0) { g_ready = 0; g_drive = 0; g_timed = IDLE; Stop(); active = 0; }
             else if (finished && g_timed == MOVING_TIMED && !active) g_timed = TIMED_DONE;
             active_l = active ? l : 0; active_r = active ? r : 0;
@@ -352,6 +374,8 @@ static void MotorTask(void *arg)
     }
 }
 
+/* 开机入口函数（由最下方 APP_FEATURE_INIT 自动调用）：
+ * 顺序：1.建互斥锁 -> 2.注 3 条串口 AT 指令 -> 3.拉起 MotorTask 电机线程 -> 4.调 CarWifiStart() 拉起 Wi-Fi 线程 */
 static void CarInit(void)
 {
     g_lock = osMutexNew(NULL);
@@ -360,6 +384,7 @@ static void CarInit(void)
         printf("[CAR] AT registration failed; keep battery OFF\r\n");
         return;
     }
+    /* 填写线程创建配置单：名称、栈内存 4KB、普通优先级 */
     osThreadAttr_t attr = {0};
     attr.name = "CarMotorTest";
     attr.stack_size = 4096;
