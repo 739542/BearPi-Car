@@ -1,0 +1,712 @@
+{
+  "timestampChina": "2026-12-05T19:04:40+08:00",
+  "head": "47fdb398511301b6193381560dd488a098595919",
+  "scope": "工作树快照；presentation之外的改动来自并行工作，本任务未写入这些源码",
+  "missingRequestedFiles": [
+    "docs/voice-final-plan.md"
+  ],
+  "files": [
+    {
+      "path": "README.md",
+      "category": "项目文档",
+      "sha256": "87ff4ac9b3e670c09272bd29e8e2da5b606e3f9822f502409ea145a86b3497df",
+      "bytes": 20273,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 160
+    },
+    {
+      "path": "docs/design.md",
+      "category": "项目文档",
+      "sha256": "27570c0437453d9f2cc4dbc54a523a95989a975c29946abd54ae39999598b739",
+      "bytes": 5004,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 41
+    },
+    {
+      "path": "docs/hardware.md",
+      "category": "项目文档",
+      "sha256": "252f53bbefd25569610bec81eabb00b43cd24fb6088811f50a4250d83cb184db",
+      "bytes": 3734,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 33
+    },
+    {
+      "path": "docs/voice-handoff.md",
+      "category": "项目文档",
+      "sha256": "afc2bf8f3c6e9a1e6d19e100a223d0da1a471b5eab198b13bc7360e93fb6e3ae",
+      "bytes": 6209,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 66
+    },
+    {
+      "path": "voice_remote/README.md",
+      "category": "项目文档",
+      "sha256": "4ec637261d67457ef5a4db7707908d7ae54b14580da9f5f918ff26fc9261ed45",
+      "bytes": 13966,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 170
+    },
+    {
+      "path": "docs/media/navigation-marker-readme.md",
+      "category": "项目文档",
+      "sha256": "a6f20f0593d3521308c2f1f093f07e04ae4b1a809612cd38107dd3cffa36f8d5",
+      "bytes": 1168,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 11
+    },
+    {
+      "path": "firmware/wireless.c",
+      "category": "车端与构建",
+      "sha256": "a4ef51d586c03362bb96c3da5e13310f28803e567ecdde7a0ca5702c83075523",
+      "bytes": 12833,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 347
+    },
+    {
+      "path": "firmware/motor_test.c",
+      "category": "车端与构建",
+      "sha256": "a19c0649ec96a152e34f7ac1f4752a933e624f4f336b746fef1b6b170b500a0f",
+      "bytes": 12519,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 315
+    },
+    {
+      "path": "firmware/BUILD.gn",
+      "category": "车端与构建",
+      "sha256": "b9f0ddf65a069816b0f6c6a4dfd28b361c6937c46b0c97c88f5058e1e8a2a5c4",
+      "bytes": 433,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 11
+    },
+    {
+      "path": "firmware/build_car.py",
+      "category": "车端与构建",
+      "sha256": "b9623d56e393b561bcc14ef45cec8407511a7a256b8251dd004ca2b3d68568c7",
+      "bytes": 4230,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 83
+    },
+    {
+      "path": "tools/embed_web.py",
+      "category": "车端与构建",
+      "sha256": "57c9f02570616f17550b3e4f8ebc4d99202b5b78a28eb98447e082b8451a0cc6",
+      "bytes": 908,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 15
+    },
+    {
+      "path": "voice_remote/main.c",
+      "category": "手持语音与网关",
+      "sha256": "9792c90cfef441171b542b9254d5c3af75d4909d3ee5f206e69cb2d6820b0629",
+      "bytes": 7581,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 220
+    },
+    {
+      "path": "voice_remote/command.c",
+      "category": "手持语音与网关",
+      "sha256": "4253cd5594ee2282e5bbf6d0782f7fc3d1a9dc1ef8a3572ef1e3fc915beeb9c8",
+      "bytes": 3879,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 143
+    },
+    {
+      "path": "voice_remote/remote.c",
+      "category": "手持语音与网关",
+      "sha256": "ee2e405d5b970083d5b44f95da1f839957098d734c74770e6465f53912bdd744",
+      "bytes": 8586,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 230
+    },
+    {
+      "path": "voice_remote/voice_control.c",
+      "category": "手持语音与网关",
+      "sha256": "890f0e1e6fb39c6edd2a5a1eee11e94fb261b5183ce0d68746ff0de20d915ede",
+      "bytes": 4114,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 169
+    },
+    {
+      "path": "voice_remote/voice_http.c",
+      "category": "手持语音与网关",
+      "sha256": "31e760b049e7b4d514749e97c9e4e6957ed0a36ea1d643e1004d5210084a2c8a",
+      "bytes": 6215,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 193
+    },
+    {
+      "path": "voice_remote/config.h",
+      "category": "手持语音与网关",
+      "sha256": "9b96e38ac37848dafb0951e75aad75da0208eddad9aa76ba459824d77723088e",
+      "bytes": 3376,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 102
+    },
+    {
+      "path": "voice_remote/command.h",
+      "category": "手持语音与网关",
+      "sha256": "20f65aafcf6a59ceb1c6901ce12561c7880326bb27ce4165e777086254ce6c3f",
+      "bytes": 267,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 10
+    },
+    {
+      "path": "voice_remote/remote.h",
+      "category": "手持语音与网关",
+      "sha256": "c3d26aa8d78d948939823267205a58e5c23b78bc8d87a6cd68e699054e7ce507",
+      "bytes": 642,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 19
+    },
+    {
+      "path": "voice_remote/voice_control.h",
+      "category": "手持语音与网关",
+      "sha256": "65e7a252e1d05f6d9194c17e109cf409bbaaf95e5e2a7a36263a8b858d500208",
+      "bytes": 145,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 7
+    },
+    {
+      "path": "voice_remote/wifi_local.example.h",
+      "category": "手持语音与网关",
+      "sha256": "a921bdebfe8568874ee5002bcac952b4d52fcd37608969177b3b511fdeea7587",
+      "bytes": 229,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 10
+    },
+    {
+      "path": "voice_remote/BUILD.gn",
+      "category": "手持语音与网关",
+      "sha256": "fcbe2a14c8de734fdf03d5fb36faa18e4f95b51bbb86a73a3f70a20d31d43d11",
+      "bytes": 443,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 16
+    },
+    {
+      "path": "tools/voice_gateway.py",
+      "category": "手持语音与网关",
+      "sha256": "d6b7ca66337fd10919addccc5345de9099f1188b6630d3fc67e7a4cc544993db",
+      "bytes": 55830,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 1010
+    },
+    {
+      "path": "tools/voice_map.py",
+      "category": "手持语音与网关",
+      "sha256": "9942715cfa821876f5c8f8782f3e7d84799520cb0f54ecc8922878dba2e810c2",
+      "bytes": 5876,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 138
+    },
+    {
+      "path": "tools/voice_map.json",
+      "category": "手持语音与网关",
+      "sha256": "e876213f3a786432912b5a8392579b14a7471329a55b62961246c218debb92df",
+      "bytes": 636,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 24
+    },
+    {
+      "path": "tools/voice_monitor.py",
+      "category": "手持语音与网关",
+      "sha256": "2c181448548aee388986af7c2f39fca24024bc96d76fb40ac9c448a69d46d11f",
+      "bytes": 20210,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 513
+    },
+    {
+      "path": "web/app.js",
+      "category": "多端交互",
+      "sha256": "06d4556c969301fff4f3f3399008453b1b0d67c964029dae1cdcfc67afc5933e",
+      "bytes": 16426,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 283
+    },
+    {
+      "path": "web/board_transport.js",
+      "category": "多端交互",
+      "sha256": "97faaa2767da111c5fa7350622eed03ea84375ada20b53cef9da00e3895c0433",
+      "bytes": 944,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 21
+    },
+    {
+      "path": "desktop/control_panel.py",
+      "category": "多端交互",
+      "sha256": "3a97463a90b6d8ab240885636896fd106305a2fcc02e4745e8dbbb285b33dbfc",
+      "bytes": 14448,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 304
+    },
+    {
+      "path": "desktop/panel_features.py",
+      "category": "多端交互",
+      "sha256": "9b7ea4d9c98749de36e3c99cecba51d3fb9d4f6b34c78e60cff328090b04f4a5",
+      "bytes": 9655,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 200
+    },
+    {
+      "path": "desktop/joystick.py",
+      "category": "多端交互",
+      "sha256": "f36ba49902f8e16739eec8d5a325ebe0d93dff7daa3ea9d7f9d579a604a67051",
+      "bytes": 3666,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 92
+    },
+    {
+      "path": "desktop/routes.py",
+      "category": "多端交互",
+      "sha256": "6b27b4b5730e1229980d268549f082388cc459ecdefc18b9b009c6ae205547c2",
+      "bytes": 5035,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 133
+    },
+    {
+      "path": "desktop/test_controls.py",
+      "category": "多端交互",
+      "sha256": "1a9bec0c12bfab313670519a44da44f37b7dee62ea70c1aa786a3065a3b0ede0",
+      "bytes": 4992,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 133
+    },
+    {
+      "path": "tools/usb_car_control.py",
+      "category": "多端交互",
+      "sha256": "e756592452cc5ea28cbf04eb2bce55f19c52c7a659162b32cd6c5c3f4154793c",
+      "bytes": 1730,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 48
+    },
+    {
+      "path": "tools/reconstruct_scene.py",
+      "category": "重建与导航",
+      "sha256": "970c7137fd66e335baa4aa2da5163996e11b3a9a0ed2738f8f1d20843161e81d",
+      "bytes": 12071,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 235
+    },
+    {
+      "path": "tools/train_gaussians.py",
+      "category": "重建与导航",
+      "sha256": "b66cd8a3fc6242dfaf74a9924583230145fe623c111240be8baa27e9214c6dcd",
+      "bytes": 1803,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 42
+    },
+    {
+      "path": "tools/segment_tabletop.py",
+      "category": "重建与导航",
+      "sha256": "c4d1e27f13f08b8389f6175a6ea0490e530777dbed8044b615213bc8173f4f7f",
+      "bytes": 7575,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 167
+    },
+    {
+      "path": "tools/cup_visual_hull.py",
+      "category": "重建与导航",
+      "sha256": "811ac5b7f4b814cd1fa8024ae35076af5b09c805c2ff56b98ce9afaba4b1aad0",
+      "bytes": 3429,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 78
+    },
+    {
+      "path": "tools/align_navigation_gs.py",
+      "category": "重建与导航",
+      "sha256": "24602826d806d3bcf8041f2f41c89e6ad6265820e16c1412d2e27bcaf3dea2ae",
+      "bytes": 9978,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 200
+    },
+    {
+      "path": "tools/plan_car_route.py",
+      "category": "重建与导航",
+      "sha256": "6c42dc8baaad3a926c2e40b28393930f93933b9ecd43e7145470ca93b9334b72",
+      "bytes": 7866,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 165
+    },
+    {
+      "path": "tools/run_car_route.py",
+      "category": "重建与导航",
+      "sha256": "af1154b2626ce3251f83719f9ac4807499a69f06f8defeada9363bd3c269ba46",
+      "bytes": 5528,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 142
+    },
+    {
+      "path": "tools/scene_navigation.py",
+      "category": "重建与导航",
+      "sha256": "9b267b72437c3c08b6675b0818fe8ffa9cf367f862f2f33067b93631edc906ff",
+      "bytes": 12431,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 281
+    },
+    {
+      "path": "tools/auto_navigation_geometry.py",
+      "category": "重建与导航",
+      "sha256": "b2f81b4602b9e6a27dac3f1c0100f56e2c9fa1e06eb98c3aaeef0d700555708e",
+      "bytes": 21368,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 392
+    },
+    {
+      "path": "tools/auto_scene_targets.py",
+      "category": "重建与导航",
+      "sha256": "ca5e269a3f61342f562aa969524e00e4c8ae68c4fd01c9e4009ca7d5591200ef",
+      "bytes": 48761,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 885
+    },
+    {
+      "path": "tools/vehicle_footprint.py",
+      "category": "重建与导航",
+      "sha256": "6c2f04ce0b01a728d11e5a50d1474689704067cdcc199ee5c6e2ae622c1d4646",
+      "bytes": 8443,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 153
+    },
+    {
+      "path": "tools/contact_navigation.py",
+      "category": "重建与导航",
+      "sha256": "82413f40da162c5b415a1afe5dc3ebc119b4ef5cabd7aec4960156b340504985",
+      "bytes": 3585,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 64
+    },
+    {
+      "path": "tools/gs_mask_outline.py",
+      "category": "重建与导航",
+      "sha256": "ab9b27d1db310fd6839f28e34e8a8bb952fd464eb91b0427c8e40066290982c8",
+      "bytes": 5068,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 101
+    },
+    {
+      "path": "tools/dashboard_scene.py",
+      "category": "重建与导航",
+      "sha256": "90693d5b364ba11df3e2bcda04bac7168eebf30ec40cdaf00341057d0e481026",
+      "bytes": 6045,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 120
+    },
+    {
+      "path": "tools/reconstruction_jobs.py",
+      "category": "重建与导航",
+      "sha256": "4275b93ca094adfe3ed2c3c1fb888bc31f3524b57758c15b8296afcfefa91584",
+      "bytes": 13624,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 275
+    },
+    {
+      "path": "tools/navigation_launcher.py",
+      "category": "重建与导航",
+      "sha256": "411d4d2a4a3b28f0c149895cd07091428e3bebce1de769435902e1ed1e3d4245",
+      "bytes": 6931,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 155
+    },
+    {
+      "path": "tools/runtime_setup.py",
+      "category": "重建与导航",
+      "sha256": "3c7a925610c2a87807bb4086a8f75a97048c55f65a30fd964a570aa1720b65e6",
+      "bytes": 2703,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 57
+    },
+    {
+      "path": "tools/target_catalogue.py",
+      "category": "重建与导航",
+      "sha256": "df4ab5af7b1cd9ca60194ff57e49bde964bce690ab44381924afe0ee7a59c4b1",
+      "bytes": 1906,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 35
+    },
+    {
+      "path": "tools/return_navigation.py",
+      "category": "重建与导航",
+      "sha256": "75765f7559ec0e537b9b24d5f2fd80006061163d3d265cada2c77a6a3bb3c5b7",
+      "bytes": 4573,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 88
+    },
+    {
+      "path": "dashboard/dashboard.js",
+      "category": "重建与导航",
+      "sha256": "39eb537ee321260845002627aad72f78392ed916deda7a8ce9a5eb6a00e6e5fc",
+      "bytes": 61094,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 1307
+    },
+    {
+      "path": "dashboard/index.html",
+      "category": "重建与导航",
+      "sha256": "7b289f76a586ff8ebd09258450b5f1aeb017a8181d569f91d0380da5e5d5d442",
+      "bytes": 13936,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 187
+    },
+    {
+      "path": "dashboard/demo/scene.json",
+      "category": "重建与导航",
+      "sha256": "260dd532756309ac496003c8f431d7b0ffcb974b8a8a384d29c26f31abb90477",
+      "bytes": 784,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 36
+    },
+    {
+      "path": "dashboard/demo/scene_push_blue_cup.json",
+      "category": "重建与导航",
+      "sha256": "6b655a19b64b30fa51cd74f6b6c277113fc7e594b72bf1c08e042092f105bcbd",
+      "bytes": 804,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 37
+    },
+    {
+      "path": "dashboard/demo/desktop_objects.json",
+      "category": "重建与导航",
+      "sha256": "6f7084c4f81c8bc9ffb787aa03bcd46da5f79b4fce7a8b8bd7741dbefe694e51",
+      "bytes": 1508,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 35
+    },
+    {
+      "path": "verification/auto_activation.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "a05413b34a94fbf1de0d9194853fd5b7a0ca4c55b0a0c5b63cff34936cee519c",
+      "bytes": 8368,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 176
+    },
+    {
+      "path": "verification/auto_geometry.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "150a52f5db10368cf9b3c27851f7ac90f0da180a859c0f110406e27e462db438",
+      "bytes": 11761,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 223
+    },
+    {
+      "path": "verification/auto_targets.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "0efe94c64dd7a7c6282aecf344ed84a6a837311029c9bc38f17690cd4e182088",
+      "bytes": 31620,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 538
+    },
+    {
+      "path": "verification/gs_mask_outline.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "3cd1d3a2f395c77705cc6dbd43a3e8065174b0ed960e8cbe482812a370f4ed60",
+      "bytes": 3220,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 65
+    },
+    {
+      "path": "verification/navigation_launcher.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "5df36092ea20a2a6516f51f4c50f8afa136086c214b1389e4990bf5fca14ae5b",
+      "bytes": 3695,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 71
+    },
+    {
+      "path": "verification/reconstruction_pipeline.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "5b68ba66c63277ae21900fccbbc4ac2b77dfe9b63019cfa9190e628acdca583e",
+      "bytes": 4376,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 81
+    },
+    {
+      "path": "verification/reconstruction_recovery.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "fe833587a800a7b9e8cbabe3294a2e1499cf48fdf66ebe5d2a8ebaa91f0f5e69",
+      "bytes": 2747,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 63
+    },
+    {
+      "path": "verification/test_car_connection.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "14681ff7c4686bcb28a6762d3a56ff9b63b42148e89d9a05d0118af7fc744829",
+      "bytes": 2285,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 41
+    },
+    {
+      "path": "verification/test_contact_navigation.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "8e0ed43e81df8a5324249ee25ebf46efe4eb545d817c9f820281ba63e6cd01c5",
+      "bytes": 4090,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 82
+    },
+    {
+      "path": "verification/test_live_startup.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "5a6f85d63f4d4b7ad561b5f49c3cc6ac36e8bd6ec07e5ef4787e562e2546986a",
+      "bytes": 2961,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 59
+    },
+    {
+      "path": "verification/test_offline_setup.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "4ca09c5bb450c04eff37b2a93bc8274b025954532b9f0cd720c87d858c40acb3",
+      "bytes": 6157,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 106
+    },
+    {
+      "path": "verification/test_target_catalogue.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "37eaa161fdc7e8a4f8a4e78a77e408dce78c11d1d2e17887da3da822b451015f",
+      "bytes": 2666,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 53
+    },
+    {
+      "path": "verification/test_vehicle_footprint.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "a18d56bb75d917595b5d99b9fd547f385704a93cd575b3d8f95f87311cc574c9",
+      "bytes": 2941,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 59
+    },
+    {
+      "path": "verification/voice_gateway_test.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "da15a1d39abd4ef0fb015fb9b18ad93ff387f491b89f728acdee67712106ba49",
+      "bytes": 7026,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 204
+    },
+    {
+      "path": "verification/voice_poll.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "6b91f1f8973c37547134da0d42152d724a8b2e78f916c181a62d4da0791e70a6",
+      "bytes": 2300,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 64
+    },
+    {
+      "path": "verification/voice_turns.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "e9401e2e48006accd2398ff958ed03dc059766a36415b93bb98276f4cbe76529",
+      "bytes": 6908,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 159
+    },
+    {
+      "path": "verification/mobile.cjs",
+      "category": "验证与历史硬件记录",
+      "sha256": "21670133af26ee83e4dfe7634646080f8d05ccd7772b7aa45d54a207ef07db7b",
+      "bytes": 3283,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 44
+    },
+    {
+      "path": "verification/car_marker.cjs",
+      "category": "验证与历史硬件记录",
+      "sha256": "88f2a13358b1566096776290222af138e14093fe69868fb21e2a794484c1a789",
+      "bytes": 2311,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 30
+    },
+    {
+      "path": "verification/departure_availability.cjs",
+      "category": "验证与历史硬件记录",
+      "sha256": "4bff6afcd5de303e2d157391331d383db887b04ac1702d2bfadb1d387dbc39ea",
+      "bytes": 815,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 11
+    },
+    {
+      "path": "verification/target_candidates.cjs",
+      "category": "验证与历史硬件记录",
+      "sha256": "ef130d9a5a9c3062fe8e795077debfa76e64bc23e51d3503cf26cecef83e97f9",
+      "bytes": 1327,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 23
+    },
+    {
+      "path": "verification/v11-manifest.json",
+      "category": "验证与历史硬件记录",
+      "sha256": "769ab05a7d27365888f066ba4a41ca6e60cf497d0803fe4f218887da368e799e",
+      "bytes": 235,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 6
+    },
+    {
+      "path": "verification/v12-manifest.json",
+      "category": "验证与历史硬件记录",
+      "sha256": "09567b6ecfdb76515c419d7f20f0292cd73be71694415d61bc3250b9bb924c4b",
+      "bytes": 235,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 6
+    },
+    {
+      "path": "verification/boot-v11.txt",
+      "category": "验证与历史硬件记录",
+      "sha256": "ea5904faa9cd75af57b43a6eeb8e37cd46d9de10aca8a66c7dcd06626023b8cb",
+      "bytes": 117,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 3
+    },
+    {
+      "path": "verification/boot-v12.txt",
+      "category": "验证与历史硬件记录",
+      "sha256": "b2cb641d234e5ac8d27b80b447aaa11bdaae7296f4c82a10aad20335d9e55fc4",
+      "bytes": 117,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 3
+    },
+    {
+      "path": "verification/test_return_home.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "6fdd9888ffc6a1762cad46d9f29a5c338f5dc321b55a8f42f253c29b47b7d5a9",
+      "bytes": 9695,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 213
+    },
+    {
+      "path": "verification/return_home.cjs",
+      "category": "验证与历史硬件记录",
+      "sha256": "82a80aebb6b9475a243181d93a07a6fa2bcda5881a1c68a34842f6e23df4e771",
+      "bytes": 2695,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 37
+    },
+    {
+      "path": "verification/return_home_pipeline.py",
+      "category": "验证与历史硬件记录",
+      "sha256": "17431a31320adcdd5de3dd0c21599aaa148658bfcd325e252062f86f193ccd71",
+      "bytes": 6237,
+      "readScope": "源码/文档正文审阅；运行期间改动另读差异",
+      "lines": 119
+    },
+    {
+      "path": "docs/media/cockpit.gif",
+      "category": "媒体核验",
+      "sha256": "b90f90630646a320c00d943900f5ffe60a125793a909d569e749472e41f3053d",
+      "bytes": 1689678,
+      "readScope": "媒体格式/尺寸/原图核验",
+      "lines": null
+    },
+    {
+      "path": "docs/media/navigation-marker-0-50mm.svg",
+      "category": "媒体核验",
+      "sha256": "cee853c26e7c9bd579482e9f502a6dac39915db49bf50c9084cf5caf8c27c9f8",
+      "bytes": 3626,
+      "readScope": "媒体格式/尺寸/原图核验",
+      "lines": 48
+    },
+    {
+      "path": "voice_remote/wifi_local.h",
+      "category": "本地配置",
+      "readScope": "只读取非密码/非Token配置；不复制凭据",
+      "sha256": null
+    }
+  ]
+}

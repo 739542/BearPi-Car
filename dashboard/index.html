@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BearPi 导航台</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="stylesheet" href="/dashboard.css">
   <link rel="stylesheet" href="/vendor/supersplat/index.css">
   <script src="/dashboard.js" defer></script>
@@ -32,10 +33,19 @@
         <div id="gs-viewer" hidden aria-label="可旋转的高斯场景"></div>
         <div id="gs-overlay" hidden>
           <svg id="gs-annotations" width="100%" height="100%" aria-hidden="true">
+            <defs><marker id="gs-car-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 L7 3.5 L0 7 Z" fill="#44d9ed"/></marker></defs>
             <g id="gs-target-outlines"></g>
+            <g id="gs-car-overlay" hidden>
+              <line id="gs-car-direction" marker-end="url(#gs-car-arrow)"/>
+              <g id="gs-car-position"><circle r="11"/><circle r="3" fill="#44d9ed"/></g>
+              <text id="gs-car-label">小车位置（拍摄时）</text>
+            </g>
             <g id="gs-route-overlay" hidden>
               <line id="gs-heading"/>
-              <line id="gs-path"/>
+              <line id="gs-axle-guide"/>
+              <polyline id="gs-path" fill="none"/>
+              <line id="gs-bumper-guide"/>
+              <circle id="gs-center-stop" r="4"/>
               <circle id="gs-start" r="4"/>
               <circle id="gs-end" r="6"/>
               <text id="gs-end-label">计划停车点</text>
@@ -52,8 +62,8 @@
         </div>
       </div>
       <div class="legend">
-        <span data-route-legend><i class="car-color"></i>拍摄时的小车</span>
-        <span data-route-legend><i class="cup-color"></i>蓝杯</span>
+        <span id="car-legend" data-route-legend><i class="car-color"></i>拍摄时的小车 · 箭头朝车头</span>
+        <span data-route-legend><i class="cup-color"></i>目标物品</span>
         <span data-route-legend><i class="path-color"></i>计划路线</span>
         <span id="recon-legend" hidden>原色点云 · 尺度未标定</span>
         <span class="view-hint">拖动旋转 · 滚动缩放</span>
@@ -61,7 +71,16 @@
     </section>
     <aside class="sidebar" aria-label="导航任务">
       <section class="panel side-panel" aria-labelledby="reconstruction-heading">
-        <h2 id="reconstruction-heading">场景重建</h2>
+        <div class="reconstruction-heading">
+          <h2 id="reconstruction-heading">场景重建</h2>
+          <button id="clear-scene" class="clear-scene" type="button" disabled
+                  title="清空当前展示，保留照片、重建文件和标定">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m3 14 10-10a2 2 0 0 1 3 0l5 5a2 2 0 0 1 0 3l-9 9H8l-5-5a1.5 1.5 0 0 1 0-2ZM8 9l9 9M12 21h10"/>
+            </svg>清除场景
+          </button>
+        </div>
         <input id="photo-folder" type="file" accept=".jpg,.jpeg,.png" webkitdirectory multiple hidden>
         <div class="reconstruction-actions">
           <button id="pick-photos" class="secondary-button" type="button">选择照片文件夹</button>
@@ -70,33 +89,85 @@
         <p id="photo-selection" class="muted reconstruction-info">选择含 2–40 张 JPG 或 PNG 照片的文件夹。</p>
         <label class="gs-option"><input id="train-gs" type="checkbox" disabled>生成实景 GS</label>
         <p id="gs-option-note" class="muted" hidden>后端加载 GS 训练工具后可选。</p>
+        <label class="gs-option"><input id="auto-targets" type="checkbox" checked>自动识别目标并标定场景</label>
+        <details class="equipment-settings">
+          <summary>小车与标定码参数</summary>
+          <p class="muted">使用 ArUco DICT_4X4_50 的 0 号码。将黑色方形的上边朝向车头，中心垂直位于车轴中点上方，码面与行驶地面平行。</p>
+          <label>黑色方形边长（cm）<input id="marker-size" type="number" min="1" max="50" step="0.1" value="5" required></label>
+          <label>车身形状<select id="car-shape"><option value="rectangle" selected>方形 / 矩形</option><option value="circle">圆形</option></select></label>
+          <label>车身宽度 / 圆形直径（cm）<input id="car-width" type="number" min="1" max="50" step="0.1" value="17" required></label>
+          <label>车身长度（cm）<input id="car-length" type="number" min="1" max="50" step="0.1" value="17" required></label>
+          <label>杯子任务<select id="cup-action"><option value="contact" selected>直接接触杯子</option><option value="approach">停在杯子旁</option></select></label>
+          <label>行驶表面<select id="table-support-mode"><option value="flat_tabletop" selected>连续平整桌面：推断遮挡区</option><option value="observed_only">严格模式：仅使用直接看见的桌面</option></select></label>
+          <p class="muted">桌面模式适用于没有洞口、边界为凸形的平整桌面。遮挡下方按桌面推断，物体仍参与碰撞检查；出发前请核对实际通路。</p>
+          <a href="/navigation-marker.svg" target="_blank" rel="noopener">打印标定码</a>
+          <p class="muted">黑边长应为 5 cm；缩放后请填实际黑边长。方形车身填实际边长，例如宽 17、长 17 cm；尺寸应包含突出部件。定位码中心须在车身中心上方，上边朝向车头。照片应覆盖目标和沿途地面。</p>
+        </details>
         <p id="reconstruction-status" class="muted reconstruction-info" role="status" hidden></p>
         <div id="reconstruction-result" class="reconstruction-actions reconstruction-info" hidden>
           <button id="view-reconstruction" class="secondary-button" type="button">查看重建点云</button>
           <a id="download-reconstruction" href="#" download="scene.ply">下载 PLY</a>
           <a id="download-gs" href="#" download="gaussians.ply" hidden>下载 GS</a>
         </div>
+        <button id="activate-scene" class="primary-button reconstruction-info" type="button" hidden disabled>设为导航场景</button>
+        <p id="activation-status" class="muted reconstruction-info" role="status" hidden></p>
         <button id="view-navigation" class="secondary-button reconstruction-info" type="button" hidden>返回导航场景</button>
       </section>
       <section class="panel side-panel">
         <h2>场景目标</h2>
+        <div id="voice-panel" hidden>
+          <button id="voice-toggle" class="secondary-button" type="button" aria-pressed="false">开启语音控制</button>
+          <p id="voice-feedback" class="muted reconstruction-info" role="status"></p>
+        </div>
         <form id="target-search" class="target-search" hidden>
           <label for="target-keyword">目标关键词</label>
           <div class="reconstruction-actions">
-            <input id="target-keyword" type="search" placeholder="蓝杯、小摆件" maxlength="48">
+            <input id="target-keyword" type="search" placeholder="杯子、花瓶、物品名称" maxlength="48">
             <button class="secondary-button" type="submit">搜索</button>
           </div>
         </form>
         <p id="target-search-status" class="muted reconstruction-info" role="status" hidden></p>
+        <p id="target-summary" class="muted reconstruction-info" role="status" hidden></p>
         <div id="target-list" class="target-list" role="group" aria-label="场景中的物品"></div>
         <button id="target" class="target" type="button" aria-pressed="false" disabled>
           <span class="target-icon" aria-hidden="true"></span><span id="target-name">蓝杯</span><span class="target-action" id="target-action">查看路线 ›</span>
         </button>
-        <p id="no-scene-target" class="muted" hidden>等待语义分割和目标标注。</p>
+        <p id="no-scene-target" class="muted" hidden>当前场景尚无已识别目标。</p>
+        <details id="unconfirmed-targets" class="unconfirmed-targets" hidden>
+          <summary id="unconfirmed-summary">未核实检测候选</summary>
+          <p class="muted reconstruction-info">以下仅为模型检测候选，可能包含误检，尚无可靠三维坐标，不可选作导航目标。</p>
+          <div id="candidate-list" class="target-list"></div>
+        </details>
+      </section>
+    </aside>
+    <section class="navigation-controls" aria-label="车辆与导航控制">
+      <section class="panel side-panel" id="offline-setup">
+        <h2>实车测试准备</h2>
+        <p id="setup-connection" class="muted">正在读取连接状态…</p>
+        <button id="setup-check" class="secondary-button" type="button">检查小车连接</button>
+        <a href="http://192.168.4.1/voice/status" target="_blank" rel="noopener">查看小车状态</a>
+        <details id="setup-calibration" class="equipment-settings" open>
+          <summary>速度标定</summary>
+          <p id="setup-rates" class="muted"></p>
+          <label>测试与导航档位<input id="setup-level" type="number" min="1" max="30" step="1" value="20" required></label>
+          <p class="muted reconstruction-info">以下按钮会让小车短动。</p>
+          <div class="setup-buttons">
+            <button id="setup-forward" class="secondary-button" type="button">前进 1 秒</button>
+            <button id="setup-backward" class="secondary-button" type="button">后退 1 秒</button>
+            <button id="setup-left" class="secondary-button" type="button">左转 0.3 秒</button>
+            <button id="setup-right" class="secondary-button" type="button">右转 0.3 秒</button>
+          </div>
+          <label>前进 1 秒的实测距离（cm）<input id="setup-distance" type="number" min="0.01" step="any" placeholder="实测值"></label>
+          <label>左转 0.3 秒的实测角度（°）<input id="setup-left-angle" type="number" min="0.01" step="any" placeholder="可稍后填"></label>
+          <label>右转 0.3 秒的实测角度（°）<input id="setup-right-angle" type="number" min="0.01" step="any" placeholder="可稍后填"></label>
+          <button id="setup-save" class="primary-button" type="button">保存速度到本机</button>
+        </details>
+        <p id="setup-feedback" class="muted reconstruction-info" role="status"></p>
+        <button id="setup-reset" class="secondary-button" type="button">已摆回起点，重置定位</button>
       </section>
       <section class="panel side-panel">
         <h2>路线预览</h2>
-        <p id="route-empty" class="muted">选择蓝杯查看转向、距离和计划停车点。</p>
+        <p id="route-empty" class="muted" hidden></p>
         <div id="route" hidden>
           <ol id="route-steps" class="route-steps"></ol>
           <p id="route-note" class="muted route-note">路线基于拍摄时的位置。小车没有实时定位。</p>
@@ -109,13 +180,15 @@
         </div>
         <div id="navigation-position" class="reconstruction-info" hidden>
           <p id="navigation-source" class="muted"></p>
-          <button id="navigation-reset" class="secondary-button" type="button">重置起点</button>
+          <p id="contact-reminder" class="muted" hidden>继续前请复原物品。小车还在杯边可选下一站或回到起点。若已手动摆回小车，请重置起点。</p>
+          <button id="navigation-home" class="secondary-button" type="button" disabled>回到起点</button>
+          <p id="home-availability" class="muted reconstruction-info" role="status"></p>
+          <button id="navigation-reset" class="secondary-button" type="button">重置起点（不移动车辆）</button>
           <p id="navigation-message" class="muted reconstruction-info" role="status" hidden></p>
         </div>
       </section>
       <section class="panel side-panel activity">
         <h2>指令与执行</h2>
-        <p id="voice-config" class="muted">正在读取语音配置</p>
         <dl>
           <div><dt>最近指令</dt><dd id="command">—</dd></div>
           <div><dt>执行状态</dt><dd id="execution" role="status">等待后端</dd></div>
@@ -123,7 +196,7 @@
         <p id="gateway-error" class="error" role="status" hidden></p>
         <p id="stop-feedback" class="muted" role="status" hidden></p>
       </section>
-    </aside>
+    </section>
   </main>
 </body>
 </html>

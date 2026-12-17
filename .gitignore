@@ -11,3 +11,7 @@ node_modules/
 /local_reconstructions/
 .pydeps/
 .tmp/
+/local_runtime/
+
+# Local firmware builds and their machine-specific manifests.
+/firmware/out/

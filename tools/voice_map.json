@@ -7,8 +7,8 @@
     "24": { "do": "stop" },
     "5": { "do": "turn", "deg": 30 },
     "6": { "do": "turn", "deg": -30 },
-    "7": { "do": "target", "target": "blue_cup" },
-    "8": { "do": "target", "target": "figurine" },
+    "7": { "do": "target", "target": "blue_cup", "scene_slot": "A" },
+    "8": { "do": "target", "target": "figurine", "scene_slot": "B" },
     "9": { "do": "home" },
     "10": {
       "do": "macro",
